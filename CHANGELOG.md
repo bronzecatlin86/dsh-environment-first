@@ -2,14 +2,6 @@
 
 本文件记录 Environment First bundle 的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循语义化版本。
 
-## [Unreleased]
-
-### Changed
-
-- 修正 README 中“bundle 没有运行时代码”的过时描述，补充安装渠道与版本说明。
-- 修正发布流程：先升版本号，再更新 CHANGELOG，统一提交后打标签。
-- 加入 `keywords` 与 `scripts.check`，把 `CHANGELOG.md` 纳入打包清单。
-
 ## [1.0.0] - 2026-12-22
 
 首个打包基线。
@@ -23,8 +15,9 @@
   - `verify_environment`：按清单或推断运行检查，输出 PASS/FAIL、耗时与有界输出尾部。
   - Stop 门禁：仓库存在 `.dsh/verify.json` 且 `guard.enabled !== false` 时，重跑快速检查；失败时经 `agent.steer` 最多拉回 2 次。
 - 技能 `harden-environment` 与 `verify-first`，以及 `verify-first` 的 `references/property-tests.md`、`references/feature-map.md`。
-- 中英文 locale、图标、README。
+- 中英文 locale、图标、README（含安装渠道与版本说明）。
 - 版本管理：git 仓库、`CHANGELOG.md`、`RELEASING.md` 发布流程。
+- 包元数据：`keywords`、`scripts.check`，`CHANGELOG.md` 纳入打包清单。
 
 ### Security
 
