@@ -20,7 +20,7 @@
     ".": "./index.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.png"
   },
   "files": [
     "index.js",
@@ -28,7 +28,7 @@
     "cordis.patch.yml",
     "skills",
     "locale/*.json",
-    "icon.svg",
+    "icon.png",
     "README.md",
     "CHANGELOG.md"
   ],

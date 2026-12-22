@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 插件图标替换为最终版 432×432 PNG（Q 版 Poteto + 验证徽章）：`./icon` 导出与打包清单由 `icon.svg` 改为 `icon.png`，旧 SVG 移除。
+
 ## [2.0.0-beta.1] - 2026-12-22
 
 ### Added
