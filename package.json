@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-environment-first",
-  "version": "1.0.0",
+  "version": "2.0.0-beta.1",
   "private": true,
-  "description": "An environment-first engineering coach preset with a baseline verification loop: audit, scaffold, verify, and a bounded Stop guard.",
+  "description": "An environment-first engineering coach preset with plan-first scaffolding and host-approved verification: audit, scaffold plan, baseline deltas, and a bounded advisory/enforce Stop reminder.",
   "type": "module",
   "keywords": [
     "dsh",
@@ -13,7 +13,8 @@
     "verification"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check lib/detect.js && node --check lib/run.js && node --check lib/scaffold.js"
+    "test": "node --test",
+    "check": "node --check index.js && node --check lib/detect.js && node --check lib/guard.js && node --check lib/manifest.js && node --check lib/report.js && node --check lib/run.js && node --check lib/scaffold.js && node --test"
   },
   "exports": {
     ".": "./index.js",

@@ -1,6 +1,6 @@
 # Environment First
 
-依据 Lauren Tan（Poteto）关于高质量 AI 代码的系列公开分享设计的 DeepSeek Harness Agent 预设。核心不是继续给模型加提示词，而是投资 Agent 的环境：把工程判断固化进代码库的确定性约束，把 prose 留到最后一层。定位是**环境改造工程教练**：主动发现结构性改进机会，但不擅自扩大实施范围。对不熟悉工程的新手，它还提供一条可运行的验证闭环：体检 → 生成基线 → 跑检查 → 检查不过不放行。
+依据 Lauren Tan（Poteto）关于高质量 AI 代码的系列公开分享设计的 DeepSeek Harness Agent 预设。核心不是继续给模型加提示词，而是投资 Agent 的环境：把工程判断固化进代码库的确定性约束，把 prose 留到最后一层。定位是**环境改造工程教练**：主动发现结构性改进机会，但不擅自扩大实施范围。
 
 ## 来源
 
@@ -16,33 +16,31 @@
 - 按需技能 `harden-environment`：当某条规则只活在记忆里、边界对编译器不可见、不变式无法被检查、同类错误重现，或 review 反复指出同一件事时，把缺口变成最小、可验证的保障。
 - 按需技能 `verify-first`：在声称改动可用之前，用真实运行与可展示的产物给出验证证据。
 - 两个技能只有一行描述常驻技能目录，正文只在 Agent 调用 `skill` 工具时进入上下文。
-- 运行时插件（bundle 自带，纯 JavaScript、无第三方依赖）提供三个工作区工具与一个 Stop 门禁：
+- 运行时插件（bundle 自带，纯 JavaScript、无第三方依赖）提供三个工作区工具与一个 Stop 提醒：
 
 | 工具／机制 | 作用 |
 |---|---|
-| `environment_audit` | 只读体检：识别技术栈（Node／TypeScript、Python、Go、Rust）、已有检查（typecheck、lint、test、build、CI）、缺口与清单状态 |
-| `environment_scaffold` | 写出 `.dsh/verify.json` 检查清单、缺失的基线配置（见下）、Node／Python 兜底检查脚本（语法检查 + 可发现时跑测试）、`.github/workflows/dsh-verify.yml`；不覆盖任何已存在文件 |
-| `verify_environment` | 统一运行清单里的检查（或从项目文件推断），逐条给出 PASS/FAIL、原因、耗时与有界输出尾部 |
-| Stop 门禁 | 每轮结束时从 `.dsh/verify.json` 重跑快速检查；失败则把失败摘要交给 Agent 让它继续修，最多 2 次后放行 |
+| `environment_audit` | 只读体检：技术栈、已有检查、清单 schema 与有效性、guard 模式、CI，以及当前宿主是否具备 shell／approval 能力；不写文件、不跑检查 |
+| `environment_scaffold` | 默认只返回计划。计划列出 `create`／`skip`／`conflict`／`requiresApproval`、影响范围、检查命令、`planId`、guard 与 CI 选项；显式 `dryRun:false` 仍须宿主批准后才写入，且不覆盖既有文件 |
+| `verify_environment` | 通过唯一执行入口逐条运行检查；每条命令单独申请宿主批准。结果是 `PASS`／`FAIL`／`SKIPPED`／`BLOCKED`，带覆盖信息、稳定诊断标识、有界输出与基线差异；支持 `baseline`／`current`／`compare` 三种模式 |
+| Stop 提醒 | `guard.mode` 为 `off`／`advisory`／`enforce`。新清单默认关闭；`advisory` 只提醒；`enforce` 只运行显式选中的 `cost:"quick"` 检查，每条命令仍需逐次宿主批准。它不是提交拦截 |
 
-基线配置只在工具已由项目声明、且配置文件缺失时补写：
+基线配置只在显式请求 `scope:"project"` 且 `tooling:"declared"` 时对已声明工具补写，默认 `tooling:"none"`：
 
-| 检测到的声明 | 补写的文件 |
+| 检测到的声明 | 可补写的文件 |
 |---|---|
 | `typescript`（package.json） | `tsconfig.json`：`strict`、`noEmit`、`moduleResolution: Bundler` |
-| `eslint`（package.json） | `eslint.config.mjs`（ESLint ≥ 9）或 `.eslintrc.cjs`（ESLint < 9），内含 `no-restricted-imports` 边界规则模板 |
-| `vitest`（package.json） | `vitest.config.ts`（测试匹配与忽略目录） |
-| `ruff`／`mypy`／`pytest`（pyproject、requirements、setup.cfg） | `ruff.toml`（含边界规则模板）、`mypy.ini`、`pytest.ini` |
+| `eslint`（package.json） | `eslint.config.mjs`（ESLint ≥ 9）或 `.eslintrc.cjs`（ESLint < 9），含 `no-restricted-imports` 边界规则模板 |
+| `vitest`（package.json） | `vitest.config.ts` |
+| `ruff`／`mypy`／`pytest`（pyproject、requirements、setup.cfg） | `ruff.toml`、`mypy.ini`、`pytest.ini` |
 
-它不会安装依赖；生成的配置不会覆盖已有文件；ESLint 基线只打开 JS/MJS/CJS 文件与边界规则模板，TypeScript 的 lint 规则仍需要 `typescript-eslint`。严格 `tsconfig` 可能立即暴露既有类型错误，这是要处理或报告的结果，而不是回退理由。
-
-这个 bundle 的运行时插件只读写当前工作区（`.dsh/`、生成的配置与 CI 工作流），不保存长期状态，也不修改默认预设。安装后在新建会话的预设列表中选择 **Environment First** 即可。终端与网页等操作仍通过 DSH 的常规工具按你的实际使用执行。
+它不会安装依赖。ESLint 基线只打开 JS/MJS/CJS 文件与边界规则模板，TypeScript 的 lint 规则仍需要 `typescript-eslint`。严格 `tsconfig` 可能立即暴露既有类型错误，这是要处理或报告的结果，而不是回退理由。
 
 ## 安装与版本
 
 - **从插件商店（索引）安装**：在 Plugins 页开启 **Custom plugin indexes**，进入 **Discover**，添加索引源后安装 **Environment First**。DSH 没有中心化商店，索引由发布者自行托管。
-- **本地开发安装**：在 Plugins 页安装 bundle，或由 Agent 调用 `plugin_manager` 的 `install_bundle` 传入本目录路径。当前机器的 `web` profile 用 `link:` 指向本目录，改动文件后新建任务即生效。
-- **版本**：`package.json` 的 `version` 遵循 SemVer，发布标签为 `vX.Y.Z`；变更见 [CHANGELOG.md](CHANGELOG.md)。维护者的升级与索引发布步骤见工作区的 `RELEASING.md` 与 `STORE-READINESS.md`。
+- **本地开发安装**：在 Plugins 页安装 bundle，或由 Agent 调用 `plugin_manager` 的 `install_bundle` 传入本目录路径。
+- **版本**：`package.json` 的 `version` 遵循 SemVer，变更见 [CHANGELOG.md](CHANGELOG.md)。本轮改动改变了 scaffold 默认行为、工具参数、验证状态语义和清单 schema，已按主版本标记为 `2.0.0-beta.1`：自动检查、真实打包与隔离 Host 启动通过，真实 DSH 核心路径与 GUI 验收仍未完成，因此不进入 RC 或正式 `2.0.0`。维护者的升级与索引发布步骤见工作区的 `RELEASING.md` 与 `STORE-READINESS.md`。
 
 ## 定位：环境改造工程教练
 
@@ -54,29 +52,57 @@
 - **有限实施**：只有与当前任务直接相关、局部、可逆，并能用现有机制验证的改进才在同次完成；跨模块重构、新增依赖、全局 lint 或 CI 策略、公共接口调整默认只提出方案。
 - **教练式输出**：发现真实缺口时，在交付结果后附一条简短的「环境改进」——缺口、最小改造、验证方式，并标明已实施还是建议。没有则不写。
 
-### 验证闭环与门禁
+## 可信执行与安全模型
 
-`environment_scaffold` 写出的 `.dsh/verify.json` 同时是门禁开关：
+这一版先把“谁允许执行”与“检查是否通过”分开：
+
+- **清单位于仓库，授权不在清单里**。仓库里的 `.dsh/verify.json` 可以被模型或提交者修改，因此它只描述检查，不构成执行许可。清单里的任何布尔值、`guard.enabled` 或工具参数都不是用户同意证明。
+- **每条命令逐次申请宿主批准**。运行时插件通过 DSH `0.3.0-rc.2` 的 `ctx.approval.request()` 请求 `allowed-once`。没有 approval 服务、用户拒绝、取消、审计失败或请求异常都得到 `BLOCKED`，不会退回“先跑再看看”。
+- **批准只绑定那一次运行**。生成命令、工作目录、超时与副作用会写入批准理由；批准后执行的检查对象是批准前捕获的不可变快照，不会在等待批准时重新读取被修改的清单。宿主没有持久授权存储，本插件也不伪造一个。
+- **当前 `never` 策略会直接拒绝**。这是宿主的正常行为，插件不会改策略、不会重试绕过，也不会把拒绝包装成通过。
+- **scaffold 的写入单独授权**。`dryRun:false` 只是意图；没有宿主批准不会写文件。旧计划在预览后遇到目标文件或清单变化会被拒绝并要求重新规划。
+- **guard 默认不是强制边界**。新清单默认 `guard.mode:"off"`；旧 schema 1 的 `guard.enabled:true` 也只读降级为 `advisory`。`enforce` 是显式配置的有界本回合纠正，不拦截提交或 PR，也不替代 CI。
+- **CI 不受 DSH 批准链约束**。生成 CI 文件需要独立写入批准，但一旦提交，工作流由 CI 主机在 push／pull request 时自行运行，不会逐条要求 DSH approval。
+
+## 验证清单与门禁
+
+`environment_scaffold` 生成 schema 2 清单，`checks` 是可审计的检查定义：
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "generatedBy": "environment-first",
   "stacks": ["node"],
-  "checks": [{ "id": "typecheck", "command": "npx tsc --noEmit", "required": true }],
-  "guard": { "enabled": true, "checks": ["typecheck"], "maxContinuations": 2 }
+  "checks": [
+    {
+      "id": "typecheck",
+      "kind": "typecheck",
+      "command": "node ./node_modules/typescript/bin/tsc --noEmit",
+      "cwd": ".",
+      "required": true,
+      "timeoutMs": 180000,
+      "cost": "quick",
+      "scope": "local",
+      "prerequisites": [{ "kind": "node-module", "name": "typescript" }],
+      "source": "detected: typescript dependency"
+    }
+  ],
+  "guard": {
+    "enabled": false,
+    "mode": "off",
+    "checks": [],
+    "maxContinuations": 1,
+    "budgetMs": 0
+  }
 }
 ```
 
-- `guard.checks` 默认挑选不含 `test`／`build` 的快速检查（如 typecheck、lint、baseline）；`guard.enabled: false` 可关闭门禁，`maxContinuations` 控制连续「拉回」次数。
-- 门禁只在仓库里出现 `.dsh/verify.json` 时生效；其他仓库不受影响。
-- 门禁由预设内的运行时插件监听 `agent/turn-stopping` 触发，通过 `agent.steer` 把失败摘要送回 Agent；它不修改你的检查，也不会静默把失败当通过。
-
-| 改进类型 | 默认处理 |
-|---|---|
-| 与本次改动直接相关、局部、可逆、沿用现有机制 | 同次完成，并用检查证明 |
-| 需要跨模块重构、新增依赖、改公共接口或全局策略 | 只提出方案，附证据与影响，等用户决定 |
-| 与当前任务无关，只是“顺手很便宜” | 不碰 |
+- **状态语义**：`PASS` 只表示目标命令实际完成且通过；`FAIL` 表示命令运行并发现问题；`SKIPPED` 表示没有可运行测试或未选择；`BLOCKED` 表示缺少依赖、授权不足、超时或执行设施异常。必需检查未完成不会汇总为成功。
+- **覆盖与语法**：兜底脚本输出 `ENV_FIRST_RESULT` 覆盖标记；语法检查通过但零测试时只报告语法覆盖，不声称行为已验证。JS/Python 兜底脚本不再把零测试报告成等价于完整测试。
+- **不隐式下载**：Node 检查使用本地 `node_modules` 路径并声明 `node-module` 前置条件；声明依赖但未安装时直接 `BLOCKED`，不使用会触发隐式安装的 `npx`。
+- **基线**：`verify_environment(mode:"baseline")` 在修改前保存会话内的可比较基线；`mode:"compare"` 只对检查定义、依赖文件和运行环境仍一致的检查按稳定诊断标识给出 `new`／`existing`／`resolved`／`unknown`。定义变化、环境漂移、超时、`BLOCKED` 或截断输出都只记 `unknown`，不归因给本次任务。基线目前不写盘。
+- **旧清单**：schema 1 只读兼容，自动改写不会发生，也不继承任何执行授权；未知 schema 不予执行。
+- **Stop 提醒**：默认不执行。`advisory` 只在已有显式验证失败时提醒一次；`enforce` 要求先有基线，只跑 `cost:"quick"` 且被选中的检查，遵守总预算、单检查超时、并发互斥和 `maxContinuations`。既有失败、`BLOCKED` 与不可比较结果只披露，不驱动修复。
 
 ## 主张与设计
 
@@ -99,34 +125,33 @@
 | 内外循环、coordinator／chief-of-staff、用 subagent 并行。 | 预设挂了 `subagent`、`subagent_fork` 与 subagent 控件；外层自动化不在通用预设范围内。 |
 | review 要抽样；反复出现的问题要改环境，而不是改单个 Agent。 | 与 `harden-environment` 一致；列为使用方式，不假装是强制执行。 |
 | skills 要小，随模型变强要缩小甚至删除；skill 描述也占上下文；可用 disable-model-invocation 防污染。 | 只保留两个技能、描述各一句；不设 disable-model-invocation（需让模型在合适时机发现），上下文代价可接受。 |
-| skills 要用 eval 判断有没有用：用代表性任务比较有无 skill 的表现，无收益就删减；子代理造 rubric、另一家模型做 judge、hill climb。 | 未实现自动 eval 流程（列为边界）；改动 skill 后用真实任务对照，确认无收益即删。 |
+| skills 要用 eval 判断有没有用：用代表性任务比较有无 skill 的表现，无收益就删减；子代理造 rubric、另一家模型做 judge、hill climb。 | 尚未实现对照 eval，列为边界；改动 skill 后用真实任务对照，确认无收益即删。 |
 | 自动化前先让内循环不产 slop：automating a sloppy loop just produces more slop。 | `verify-first` 第 6 步：反复失败先修环境。 |
 | 编程变便宜 → 测试与形式化验证的黄金时代；领域专家比以往更重要。 | 背景论点，不落为机制；`verify-first` 的验证选项体现了这个方向。 |
 | 工程师的新工作更像园艺／厨师：持续设计环境、分派任务，而不是逐行写码。 | 定位为教练：把“改进环境”当作持续目标，并在交付后给出环境改进项。 |
 | 每次 review 都要问“怎么把它变成 lint、CI 失败，或从根上消灭”。 | 主动识别信号包含“review 反复指出同一件事”；`harden-environment` 从防复发扩展为主动识别。 |
 | 不能为了显得勤快而扩大改动；相关性与可逆性是前提。 | 人格写入实施边界；`harden-environment` 第 3 步末尾：跨模块、加依赖、改公共接口、全局策略只提议不实施。 |
-| 把验证做成 Agent 能自己运行、自己判断的基础设施（自定义 CLI、feature map、持续维护的 verification skill）。 | `environment_audit`／`environment_scaffold`／`verify_environment` 三件套 + `.dsh/verify.json` 清单；Stop 门禁保证“检查不过不许宣称完成”。 |
+| 把验证做成 Agent 能自己运行、自己判断的基础设施（自定义 CLI、feature map、持续维护的 verification skill）。 | `environment_audit`／`environment_scaffold`／`verify_environment` 三件套 + `.dsh/verify.json` 清单；Stop 提醒默认不自动执行。 |
 | 早期不要过度形式化；先用最便宜的确定性检查。 | 基线只用已有工具与零依赖兜底脚本（语法检查 + 可发现测试），不预设必须装完整个工具链。 |
-| 把不变式变成可执行检查（类型、lint、测试），而不是文字规则。 | `environment_scaffold` 会为项目已声明的工具补齐严格 tsconfig、ESLint/Biome 配置与边界规则模板、Vitest 配置、ruff/mypy/pytest 配置，并把对应检查写进清单与门禁。 |
+| 把不变式变成可执行检查（类型、lint、测试），而不是文字规则。 | scaffold 可显式请求为已声明工具补配置；默认不写，且不自动启用执行权限。 |
 | 属性的覆盖与 feature map 让验证不止于单个样本。 | `verify-first` 附 `references/property-tests.md`（fast-check／Hypothesis 示例）与 `references/feature-map.md`（feature map 模板），按需加载。 |
 
 ## 边界
 
 - 这是一个预设，不是强制策略。它不会拦截写注释、Markdown 或新规则文件；行为取决于模型是否遵循人格与按需技能。
 - 它不替仓库安装 lint、测试或类型系统，也不决定某个具体约束该用什么机制。仓库已有的规范优先。
-- 没有添加 Guard 插件：注释是否必要、Markdown 是否受用户委托，都难以可靠地机械判定；把个人偏好做成全局禁令会产生误伤。等出现频繁、可机械判定且仓库自身无法覆盖的失败，再考虑限定作用域的 Guard。
+- 没有添加通用 Guard：注释是否必要、Markdown 是否受用户委托，都难以可靠地机械判定；把个人偏好做成全局禁令会产生误伤。
 - 未包含 Poteto 的 Pstack skill 库、eval playbook、外层循环自动化（Grokbot／Cursor Projects）、按仓库生成 feature map 的工具。这些依赖具体平台或仓库评测，通用预设不做假装。
 - “封禁 99% 注释”“禁 useEffect”“需要 nuance 就禁用”是 Poteto 在 Grokbot／Dune 的具体激进实践，不是无条件要求。预设采用可迁移的部分：默认不写叙述注释，注释只为不可推导的约束或工具指令；API 需要 nuance 时先考虑重构。始终以仓库已有规范优先，旧模式只清理本次改动附近的，不为一次修复发起全仓重构。
 - 教练模式仍由模型自行判断，不会因为选了预设就每次自动产出一条“环境改进”。它也不保证跨模块重构会被正确提议；涉及公共接口与全局策略时，仍以用户决定为准。
-- 门禁是“有限提醒”，不是不可绕过的强制：它只重跑 `guard.checks` 里的快速检查，最多连续 2 次把 Agent 拉回，之后放行；它不拦截写文件、提交或 PR，也不替换仓库自己的 CI。
-- `environment_scaffold` 不会安装依赖（`npx tsc`、`eslint`、`ruff` 等仍需项目里已有对应工具或依赖）；没有可识别技术栈的仓库会拒绝生成，只报告原因；兜底脚本对 Node 只做语法检查与 `node --test`，对 Python 只做 `py_compile` 与 unittest discovery，不等于类型检查或完整测试。
+- Stop 提醒是**有界的会话纠正**，不是不可绕过的强制安全边界。它不拦截写文件、提交或 PR，也不替换仓库自己的 CI。`enforce` 没有基线时不会归因；宿主选择 `never` 时，每条检查都会因批准被拒绝而 `BLOCKED`。
+- `environment_scaffold` 不安装依赖。没有可识别技术栈的仓库会拒绝生成；兜底脚本对 Node 做语法检查与 `node --test`，对 Python 做 `py_compile` 与 unittest discovery，不等于类型检查或完整测试。
 - 没有浏览器控制工具：前端页面验收仍需要你提供截图或让带浏览器工具的预设完成。
-- 生成的配置适配的是“项目已声明该工具”的情况：不安装依赖、不推断版本大于 ESLint 9 的差异；严格 `tsconfig` 与 ESLint／ruff 规则可能让既有代码立刻报错，这属于交给你的待修清单，而不是自动通过的保证。属性测试与 feature map 提供参考模板，不自动写测试或维护文档。
+- 当前版本没有“首轮主动发现＋缓存＋按优先级排名”的自动缺口扫描；`environment_audit` 只报告配置事实与简单缺口。人格仍会主动留意结构性问题，但这不是机械保证。
+- 基线只存在当前会话内存中，跨会话或重启需要重新建立；没有把检查结果写盘为长期证据。
 
 ## 验证
 
-安装与激活结果以 Plugin Manager 为准。技能正文在 `skills/harden-environment/SKILL.md` 与 `skills/verify-first/SKILL.md`，其目录项会出现在 Agent 的技能目录中；只有调用技能工具时才会加载正文。
+当前实现已经通过 `npm run check`／`node --test`（65 项）、实际 `npm pack --dry-run` 文件清单核对，以及在本机 `web` profile 上以临时端口启动隔离 Host、确认无启动错误。确定性测试覆盖了：approval 拒绝／缺失／异常时零执行、单次授权不能复用于第二条命令、批准期间修改清单不改变已批准命令、缺失前置依赖不下载也不执行、schema 1 只读兼容、未知 schema 拒绝、重复 ID 拒绝、超时与缺失退出码为 `BLOCKED`、零测试为 `SKIPPED`、语法覆盖与行为覆盖分离、基线 `new`／`existing`／`resolved`／`unknown`、截断输出不归因、scaffold 默认零写入、预览失效、重复应用零差异、旧配置不覆盖、重复检查 ID、既有兜底脚本识别、空快速检查不回退、guard 默认不执行，以及生成脚本的 Node 覆盖标记。另有确定性复发实验（`tests/recurrence.test.js`）：fixture 的既有检查看不见隐藏缺陷，加入最小回归测试后失败、修复后通过、保留保护并重新引入相同缺陷时再次失败，修复后加入无关文档改动不会误报。测试用的是模拟宿主；它们证明控制流与仓库检查能拦住复发，不证明真实宿主授权、模型多次会话表现或实际环境能力。
 
-已在本机验证：bundle 的 `install_bundle`／`set_plugin` 返回 `application: applied`；`--dump-config` 显示预设含 17 个插件行与 `scaffold` 行；用隔离 Host 启动无报错；用临时仓库验证了 Node／Python 的检测、脚手架生成（不覆盖）、兜底脚本的通过／失败、CLI 清单输出；用模拟 Shell 验证了三个工具的注册与执行、`agent/turn-stopping` 门禁在失败时连续 steer 2 次后停止。**尚未验证**：在真实 DSH 会话中选择该预设后 Agent 是否实际看到并调用这三个工具、门禁在真实模型回合中的表现、GUI 中插件描述与图标渲染。
-
-补充验证（配置生成）：TypeScript + ESLint 9 + Vitest 的仓库生成了 `tsconfig.json`、`eslint.config.mjs`、`vitest.config.ts`，清单包含 typecheck／lint／test；ESLint 8 仓库生成 `.eslintrc.cjs`；声明了 ruff／mypy／pytest 的 Python 仓库生成了三份配置与三项检查；已有 `ruff.toml` 的内容保持不变；生成的 JSON／TOML／INI 均可被解析。仍未在真实仓库上跑过生成后的 ESLint、ruff、mypy、Vitest 本身。
+**尚未验证**：当前新版本在真实 DSH 会话中的工具注册与调用、`ctx.approval.request()` 与 Web UI 批准的真实交互、Stop 提醒在真实模型回合中的表现、基线在真实 Agent 生命周期中的行为、GUI 中插件描述与图标渲染、真实仓库上的完整 Node／Python 工具链。此前的 1.0.0 会话验证不能替代这些检查。只有完成这些验证后，才能把 README 的能力声明更新为“已在真实会话验证”。

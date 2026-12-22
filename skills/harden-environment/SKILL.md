@@ -34,6 +34,8 @@ If the fix would cross modules, add a dependency, change a public interface, or 
 
 Run the check on the failing case before the fix and confirm it fails for the intended reason. Apply the fix and confirm it passes. Run the strongest nearby checks. Then remove the old occurrences near the code you touched so the pattern cannot be copied as precedent; do not start a repo-wide rewrite for one fix. If the check passes vacuously or catches only one fixture, return to step 3.
 
+When the check becomes repository configuration, preview it first. `environment_scaffold` plans without writing by default; apply only with the user's authorization and the host's approval. Do not add CI or tool configs as a side effect of making one check pass, and do not treat a guard reminder as permission to run commands.
+
 ## 5. Keep the context clean
 
 Comments are not a substitute for a mechanism. Keep a comment only for a constraint a reader cannot derive from the code, preferably with the authoritative URL, or for a directive the toolchain recognizes. Do not narrate the change, document a workaround, or justify a shortcut.

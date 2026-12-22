@@ -1,0 +1,5 @@
+{
+  "name": "environment-first-empty-node-fixture",
+  "private": true,
+  "type": "module"
+}

@@ -2,9 +2,51 @@
 
 本文件记录 Environment First bundle 的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循语义化版本。
 
+## [Unreleased]
+
+## [2.0.0-beta.1] - 2026-12-22
+
+### Added
+
+- `lib/manifest.js`：schema 2 归一化、旧 schema 1 只读兼容、未知 schema 拒绝、重复检查 ID 与越界路径校验、检查定义／依赖文件指纹。
+- `lib/report.js`：`PASS`／`FAIL`／`SKIPPED`／`BLOCKED` 汇总、稳定诊断标识、覆盖信息解析、基线创建与 `new`／`existing`／`resolved`／`unknown` 比较。
+- `lib/guard.js`：`off`／`advisory`／`enforce` 控制器；默认不执行，enforce 只运行显式选中的快速检查，并受预算、并发与最大纠正次数约束。
+- `tests/` 与 `node --test`：模拟宿主、临时仓库 fixture 和 65 项行为测试，覆盖授权、执行边界、脚手架、验证语义与 Stop 提醒。
+- 确定性复发实验（`tests/recurrence.test.js`）：fixture 的既有检查看不见隐藏缺陷；加入最小回归测试后失败、修复后通过、保留保护并重新引入缺陷时再次失败，修复后加无关改动不会误报。这是确定性实验，不是模型多次会话评测。
+- Beta 发布前验证：`npm run check` 65 项通过；实际 `npm pack` 文件清单包含全部新增 `lib/` 模块；本机 `web` profile 以临时端口启动隔离 Host，无启动错误。
+
+### Changed
+
+- **破坏性**：`environment_scaffold` 改为 `planScaffold()` + `applyScaffold()`，默认 `dryRun:true`、`scope:"local"`、`includeCi:false`、`tooling:"none"`、`enableGuard:false`；参数由 `include_ci` 改为 camelCase，并新增 `scope`、`tooling`、`enableGuard`、`planId`。默认调用零写入；应用须宿主批准。
+- **破坏性**：清单写入 schema 2。检查增加 `kind`、`cwd`、`timeoutMs`、`cost`、`scope`、`prerequisites`、`source`；guard 增加 `mode` 与 `budgetMs`。旧 schema 1 只读兼容，不自动迁移，不继承执行授权。
+- **破坏性**：`verify_environment` 的结果与参数更新为 `PASS`／`FAIL`／`SKIPPED`／`BLOCKED`，支持 `mode:"baseline"|"current"|"compare"`、`checkIds`、`baselineId`；旧 `checks` 参数保留为别名。
+- 所有检查命令改为逐条申请宿主 `ctx.approval.request()`；批准仅为 `allowed-once`，没有持久授权。缺失或拒绝批准、超时、缺失前置依赖与执行异常均为 `BLOCKED`。
+- 检测到的 Node 工具改用本地 `node_modules` 路径，移除隐式下载的 `npx` 用法；依赖未安装时给出 `BLOCKED` 或显式前置条件，不自动安装。
+- 新清单默认关闭 guard；旧清单的 guard 降级为 `advisory`。快速检查列表为空时保持为空，不再回退到全部检查。
+- 修复混合 Node/Python 项目重复的 `baseline` 检查 ID（改为 `node-syntax`／`python-syntax`）；识别已有兜底脚本但标记为需要审查，不盲目信任。
+- 脚手架只生成计划中的配置；已有配置不覆盖，预览后目标状态变化会使 `planId` 失效。CI 与项目工具配置为独立选项。
+- 文档、人格与按需技能更新：不再把 Stop 提醒描述成无条件自动执行或强制安全边界；明确当前能力尚未在真实 DSH 会话验证。
+- 插件图标改为 ☝️🤓 风格的 Q 版 Poteto：深棕长发、圆金框眼镜、笑眼和两颗大门牙，右手抬起食指，衣领处保留绿色验证徽章；浅蓝圆角底让图标在浅色和深色卡片上保持同样清晰。
+
+### Security
+
+- 项目清单不再包含执行授权；工具参数、清单内容和 `guard.enabled` 都不能替代宿主批准。
+- 每条命令独立授权，批准期间清单变化不会执行新内容；没有 approval 服务时在宿主能力检查中明确报告，执行结果为 `BLOCKED`。
+- scaffold 的 `dryRun:false` 仍需宿主批准；拒绝、取消或缺失授权时零写入。
+- v1 清单只读兼容且不继承执行授权；未知 schema 禁止执行。
+
+### Known limitations
+
+- 真实 DSH 会话中的工具注册、审批 UI、Stop 提醒、基线生命周期与 GUI 展示尚未验证。
+- 基线仅保存在当前会话内存中，不写盘；没有跨会话证据存储。
+- 尚未实现事件驱动的首轮主动缺口探测与缓存；`environment_audit` 仍只做有限配置探测与清单报告。
+- 未实现真实模型多次会话的对照评测，也没有证明“由于本次改造，后续普通 Agent 会被拦住”的复发证据。
+
 ## [1.0.0] - 2026-12-22
 
 首个打包基线。
+
+> 历史记录：下文的自动 Stop 门禁与 `environment_scaffold` 默认写入行为已被 `2.0.0-beta.1` 中的安全模型取代。
 
 ### Added
 

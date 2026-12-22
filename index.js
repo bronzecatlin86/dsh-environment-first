@@ -1,10 +1,13 @@
-import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
-
-import { detect, MARKER_FILE, readMarker } from './lib/detect.js'
-import { normalizeChecks, runChecks } from './lib/run.js'
-import { scaffoldProject } from './lib/scaffold.js'
+import { detect } from './lib/detect.js'
+import { createGuardController, guardPolicy } from './lib/guard.js'
+import { MARKER_FILE, normalizeChecks, readManifest } from './lib/manifest.js'
+import {
+  attachBaselineDelta,
+  createBaseline,
+  formatVerifyOutcome,
+} from './lib/report.js'
+import { runChecks } from './lib/run.js'
+import { applyScaffold, planScaffold } from './lib/scaffold.js'
 
 export const name = 'environment-scaffold'
 export const inject = ['tools', 'shell', 'workingDirectory']
@@ -26,117 +29,269 @@ async function workspaceOf(ctx, exec) {
   return ctx.workingDirectory.ensure(exec.agent, exec.signal)
 }
 
-function formatAudit(root, report, marker) {
+function approvalService(ctx) {
+  try {
+    return ctx.get?.('approval')
+  } catch {
+    return undefined
+  }
+}
+
+function hostCapabilities(ctx) {
+  const approval = approvalService(ctx)
+  return {
+    approval: approval !== undefined && approval !== null && typeof approval.request === 'function',
+    shell: typeof ctx.shell?.resolve === 'function' && typeof ctx.shell?.execute === 'function',
+  }
+}
+
+function formatAudit(root, report, read, capabilities) {
   const lines = []
   lines.push('Workspace: ' + root)
   lines.push('Stacks: ' + (report.stacks.length > 0 ? report.stacks.join(', ') : 'none recognized'))
   if (report.checks.length > 0) {
     lines.push('Checks detected from project files:')
-    for (const check of report.checks) lines.push('- ' + check.id + ': ' + check.command + ' [' + check.how + ']')
+    for (const check of report.checks) {
+      lines.push('- ' + check.id + ': ' + check.command + ' [' + check.kind + ', ' + check.cost + '; ' + check.source + ']')
+    }
   } else {
     lines.push('Checks detected from project files: none')
   }
-  if (report.markerPresent) {
-    const markerChecks = normalizeChecks(marker?.checks)
-    lines.push('Verification manifest: ' + MARKER_FILE + ' (' + markerChecks.length + ' check' + (markerChecks.length === 1 ? '' : 's') + ')')
-    const guard = marker?.guard
-    if (guard === undefined || guard === null || guard.enabled === false) {
-      lines.push('Guard: disabled in the manifest')
+
+  if (read.present) {
+    if (read.executable) {
+      lines.push('Verification manifest: ' + MARKER_FILE + ' (schema ' + read.schema
+        + (read.legacy ? ', v1 read-only — its guard cannot authorize execution' : '') + ')')
+      for (const check of read.manifest.checks) {
+        lines.push('- ' + check.id + ': ' + check.command + ' [' + check.kind + ', ' + check.cost + ']')
+      }
+      const policy = guardPolicy(read)
+      lines.push('Guard: ' + policy.mode + (policy.checks.length > 0 ? ' (' + policy.checks.map(check => check.id).join(', ') + ')' : '')
+        + (policy.reason ? ' — ' + policy.reason : ''))
     } else {
-      const guardIds = Array.isArray(guard.checks) ? guard.checks : []
-      lines.push('Guard: enabled' + (guardIds.length > 0 ? ' (' + guardIds.join(', ') + ')' : ''))
+      lines.push('Verification manifest: INVALID — ' + (read.error ?? 'unreadable') + '; checks will not run automatically')
     }
-    for (const check of markerChecks) lines.push('- ' + check.id + ': ' + check.command)
   } else {
-    lines.push('Verification manifest: missing (' + MARKER_FILE + ') — the Stop guard is inactive')
+    lines.push('Verification manifest: missing (' + MARKER_FILE + ')')
   }
   lines.push('CI workflow: ' + (report.ci ? 'present' : 'none'))
+  lines.push('Host execution: shell ' + (capabilities.shell ? 'available' : 'unavailable')
+    + '; approval ' + (capabilities.approval ? 'available (each command still requires a fresh grant)' : 'unavailable (commands will be BLOCKED)'))
   if (report.suggestions.length > 0) {
     lines.push('Gaps:')
     for (const suggestion of report.suggestions) lines.push('- ' + suggestion)
   }
-  lines.push(report.markerPresent
-    ? 'Next: run verify_environment before claiming a change works.'
-    : 'Next: run environment_scaffold to create the baseline manifest and a fallback check.')
+  lines.push('Next: run environment_scaffold to preview a minimal plan (dry-run by default). '
+    + 'Before changing code, run verify_environment(mode:"baseline") if you need regression attribution.')
   return lines.join('\n')
 }
 
-function formatScaffold(result) {
+function formatScaffoldPlan(plan) {
+  const lines = []
+  lines.push('Scaffold plan (nothing was written) — ' + plan.planId)
+  if (!plan.ok) lines.push('Plan has conflicts; it will not apply: ' + plan.reason)
+  lines.push('Options: ' + JSON.stringify(plan.options))
+  lines.push('Stacks: ' + (plan.stacks.length > 0 ? plan.stacks.join(', ') : 'none recognized'))
+  lines.push('Impact: ' + plan.create.length + ' create, ' + plan.skip.length + ' skip, '
+    + plan.conflict.length + ' conflict, ' + plan.requiresApproval.length + ' requiring host approval')
+  for (const operation of plan.operations) {
+    const label = operation.action.toUpperCase()
+    lines.push('- ' + label + ' ' + operation.path
+      + (operation.requiresApproval ? ' [requires approval]' : '')
+      + (operation.reason ? ' — ' + operation.reason : ''))
+    if (operation.action === 'conflict' && operation.reason) lines.push('    ' + operation.reason)
+  }
+  if (plan.checks.length > 0) {
+    lines.push('Checks that would be recorded:')
+    for (const check of plan.checks) lines.push('- ' + check.id + ': ' + check.command + ' [' + check.kind + ', ' + check.cost + ']')
+  }
+  lines.push('Guard: ' + (plan.guard?.enabled ? plan.guard.mode + ' (checks: ' + (plan.guard.checks.join(', ') || 'none') + ')' : 'disabled'))
+  for (const note of plan.notes) lines.push('Note: ' + note)
+  for (const item of plan.requiresReview) lines.push('Review: ' + item)
+  lines.push('No files were written and no commands were run.')
+  if (plan.ok) {
+    lines.push('To apply, call environment_scaffold again with dryRun:false and planId:"' + plan.planId
+      + '". The host will ask for separate approval; preview parameters are not consent.')
+  }
+  return lines.join('\n')
+}
+
+function formatScaffoldResult(result) {
   if (result.ok !== true) {
-    return 'Scaffold not written.\nReason: ' + result.reason
-      + (result.stacks?.length > 0 ? '\nStacks: ' + result.stacks.join(', ') : '')
-      + (result.written?.length > 0 ? '\nWritten: ' + result.written.join(', ') : '')
+    return 'Scaffold not applied.\nReason: ' + result.reason
+      + (result.created?.length > 0 ? '\nCreated: ' + result.created.join(', ') : '')
       + (result.skipped?.length > 0 ? '\nSkipped: ' + result.skipped.join(', ') : '')
   }
   const lines = []
-  lines.push('Scaffold written (existing files were left untouched).')
-  lines.push('Stacks: ' + (result.stacks.length > 0 ? result.stacks.join(', ') : 'none recognized'))
+  lines.push('Scaffold applied; existing files were left untouched.')
+  lines.push('Created: ' + (result.created.length > 0 ? result.created.join(', ') : 'none (already up to date)'))
+  if (result.skipped?.length > 0) lines.push('Skipped (already existed): ' + result.skipped.join(', '))
   lines.push('Checks saved to ' + MARKER_FILE + ':')
   for (const check of result.checks) lines.push('- ' + check.id + ': ' + check.command)
   const guard = result.guard
-  if (guard !== undefined && guard !== null && guard.enabled !== false) {
-    lines.push('Guard: enabled; checks: ' + (Array.isArray(guard.checks) ? guard.checks.join(', ') : 'all') + '; maxContinuations: ' + (guard.maxContinuations ?? 2))
-  } else {
-    lines.push('Guard: disabled in the manifest')
-  }
-  lines.push('Written: ' + (result.written.length > 0 ? result.written.join(', ') : 'none'))
-  if (result.skipped.length > 0) lines.push('Skipped (already existed): ' + result.skipped.join(', '))
-  lines.push('Next: run verify_environment; fix failures before claiming success.')
+  lines.push('Guard: ' + (guard?.enabled ? guard.mode + ' (checks: ' + (guard.checks.join(', ') || 'none') + ')' : 'disabled'))
+  for (const note of result.notes ?? []) lines.push('Note: ' + note)
+  for (const item of result.requiresReview ?? []) lines.push('Review: ' + item)
+  lines.push('No check commands were executed by the scaffold. Every later execution requires a fresh host approval.')
   return lines.join('\n')
 }
 
-function formatVerify(outcome) {
-  const passed = outcome.results.filter(result => result.ok).length
-  const failed = outcome.results.length - passed
-  const lines = []
-  lines.push('Verify: ' + (outcome.ok ? 'PASS' : 'FAIL') + ' (' + passed + ' passed, ' + failed + ' failed)')
-  for (const result of outcome.results) {
-    const status = result.ok ? 'PASS' : 'FAIL'
-    const reason = result.timedOut ? 'timed out' : result.exitCode === null ? 'no exit code' : 'exit ' + result.exitCode
-    const seconds = (result.durationMs / 1000).toFixed(1) + 's'
-    lines.push('- ' + status + ' ' + result.id + ' — ' + result.command + ' (' + reason + ', ' + seconds + ')')
-    if (!result.ok) {
-      if (result.error) lines.push('  error: ' + result.error)
-      if (result.output) {
-        for (const line of result.output.split('\n').slice(-12)) lines.push('  ' + line.slice(0, 220))
-      }
+function approvalText(outcome) {
+  if (outcome === 'allowed-once') return 'allowed once'
+  if (outcome === 'unavailable') return 'unavailable'
+  return 'not granted (' + String(outcome) + ')'
+}
+
+async function approveScaffold(ctx, plan, { agent, signal, callId }) {
+  const approval = approvalService(ctx)
+  if (approval === undefined || approval === null || typeof approval.request !== 'function') {
+    return { allowed: false, outcome: 'unavailable', reason: 'host approval service is unavailable' }
+  }
+  if (agent === undefined || agent === null) {
+    return { allowed: false, outcome: 'unavailable', reason: 'no owning agent for host approval' }
+  }
+  const files = plan.create.map(operation => operation.path)
+  const createsCi = plan.create.some(operation => operation.kind === 'ci')
+  const recordedCommands = plan.checks.slice(0, 10).map(check => check.id + ': ' + check.command)
+  const reason = [
+    'Environment First wants to write ' + files.length + ' file(s) in ' + plan.root + '.',
+    'Plan: ' + plan.planId,
+    'Files: ' + files.join(', '),
+    ...(recordedCommands.length > 0
+      ? ['Checks to record (not executed by this approval): ' + recordedCommands.join('; ')
+        + (plan.checks.length > 10 ? '; and ' + (plan.checks.length - 10) + ' more' : '')]
+      : []),
+    'Guard mode: ' + (plan.guard?.enabled ? plan.guard.mode + ' (checks: ' + (plan.guard.checks.join(', ') || 'none') + ')' : 'disabled'),
+    'This writes verification configuration and may create scripts or CI. It does not execute the check commands. Checks run by Environment First later will each require their own host approval; a committed CI workflow runs independently on the CI host, outside DSH approval.',
+    ...(createsCi
+      ? ['The generated GitHub Actions workflow will install dependencies and run the recorded checks on push and pull request once committed.']
+      : []),
+    'Approving applies only to this scaffold apply.',
+  ].join('\n')
+  try {
+    const outcome = await approval.request({
+      agent,
+      toolName: 'environment_scaffold',
+      ...(callId === undefined ? {} : { callId }),
+      reason,
+      ...(signal === undefined ? {} : { signal }),
+      displayReason: {
+        en: 'Write Environment First scaffold files: ' + files.join(', '),
+        zh: '写入 Environment First 脚手架文件：' + files.join(', '),
+      },
+    })
+    return {
+      allowed: outcome === 'allowed-once',
+      outcome,
+      reason: 'host approval was ' + approvalText(outcome),
+    }
+  } catch (error) {
+    return {
+      allowed: false,
+      outcome: 'unavailable',
+      reason: 'host approval failed: ' + (error instanceof Error ? error.message : String(error)),
     }
   }
-  return lines.join('\n')
+}
+
+function createBaselineStore() {
+  const byAgent = new WeakMap()
+
+  function bucket(agent, root) {
+    let roots = byAgent.get(agent)
+    if (roots === undefined) {
+      roots = new Map()
+      byAgent.set(agent, roots)
+    }
+    let list = roots.get(root)
+    if (list === undefined) {
+      list = []
+      roots.set(root, list)
+    }
+    return list
+  }
+
+  return {
+    save(agent, root, baseline) {
+      const list = bucket(agent, root)
+      list.push(baseline)
+      if (list.length > 10) list.shift()
+    },
+    latest(agent, root) {
+      const list = bucket(agent, root)
+      return list.at(-1)
+    },
+    find(agent, root, baselineId) {
+      const list = bucket(agent, root)
+      if (baselineId === undefined) return list.at(-1)
+      return list.find(item => item.baselineId === baselineId)
+    },
+  }
 }
 
 export function apply(ctx) {
-  const guardAttempts = new WeakMap()
+  const activeRuns = new Set()
+  const lastOutcomes = new WeakMap()
+  const baselines = createBaselineStore()
+  const guard = createGuardController({
+    ctx,
+    activeRuns,
+    getLastOutcome: agent => lastOutcomes.get(agent),
+    getBaseline: (agent, root) => baselines.latest(agent, root),
+    runChecks,
+    logger: ctx.logger,
+  })
 
   ctx.tools.register({
     name: 'environment_audit',
     description:
-      'Inspect the workspace read-only: recognized stacks (node, python, go, rust), the checks already '
-      + 'configured or detectable (typecheck, lint, test, build, CI), gaps, and whether a verification '
-      + 'manifest exists. Use it at the start of work in an unfamiliar repository or before changing how '
-      + 'this repository is verified.',
+      'Inspect the workspace read-only: stacks, existing checks, manifest schema and validity, guard mode, CI, '
+      + 'and whether this host can authorize command execution. It never writes files or runs checks.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: TEXT_OUTPUT,
     async execute(_args, exec) {
       const root = await workspaceOf(ctx, exec)
-      const report = detect(root)
-      return { text: formatAudit(root, report, report.markerPresent ? readMarker(root) : undefined) }
+      return {
+        text: formatAudit(root, detect(root), readManifest(root), hostCapabilities(ctx)),
+      }
     },
   })
 
   ctx.tools.register({
     name: 'environment_scaffold',
     description:
-      'Write the smallest baseline verification setup for this repository: a ' + MARKER_FILE + ' manifest of '
-      + 'check commands, optional fallback check scripts, and a GitHub Actions workflow. Never overwrites '
-      + 'existing files; run it again to see what is already present. Use when a repository has no checks '
-      + 'or the user asks for a safety net.',
+      'Plan (and only after explicit dryRun:false plus a host approval, apply) the smallest verification setup. '
+      + 'Defaults: dryRun:true, scope:local, includeCi:false, tooling:none, enableGuard:false. Never overwrites '
+      + 'existing files. The plan shows create/skip/conflict/requiresApproval operations, scope, checks, and '
+      + 'estimated commands. Tool arguments do not authorize writes.',
     parameters: {
       type: 'object',
       properties: {
-        include_ci: {
+        dryRun: {
           type: 'boolean',
-          description: 'Also write .github/workflows/dsh-verify.yml when it is missing. Defaults to true.',
+          description: 'Defaults to true: return a plan without writing. false asks the host for approval before applying.',
+        },
+        scope: {
+          type: 'string',
+          enum: ['local', 'project'],
+          description: 'Defaults to local: reuse existing checks and write only under .dsh. project permits declared tooling configs.',
+        },
+        includeCi: {
+          type: 'boolean',
+          description: 'Defaults to false: generate a GitHub Actions workflow only when explicitly requested.',
+        },
+        tooling: {
+          type: 'string',
+          enum: ['none', 'declared'],
+          description: 'Defaults to none. "declared" requires scope:"project" and only generates configs for already-declared tools.',
+        },
+        enableGuard: {
+          type: 'boolean',
+          description: 'Defaults to false. When true, a newly created manifest enables only advisory mode, never command authorization.',
+        },
+        planId: {
+          type: 'string',
+          description: 'Optional plan id from a preview. Apply refuses if the workspace changed and requires replanning.',
         },
       },
       additionalProperties: false,
@@ -144,23 +299,87 @@ export function apply(ctx) {
     output: TEXT_OUTPUT,
     async execute(args, exec) {
       const root = await workspaceOf(ctx, exec)
-      const result = scaffoldProject(root, { includeCi: args.include_ci !== false })
-      return { text: formatScaffold(result) }
+      const dryRun = args.dryRun !== false
+      const options = {
+        dryRun,
+        scope: args.scope ?? 'local',
+        includeCi: args.includeCi === true,
+        tooling: args.tooling ?? 'none',
+        enableGuard: args.enableGuard === true,
+      }
+      const plan = planScaffold(root, options)
+      if (dryRun) {
+        return { text: formatScaffoldPlan(plan) }
+      }
+      if (args.planId !== undefined && args.planId !== plan.planId) {
+        return {
+          text: 'Scaffold not applied: the workspace changed since that preview. No files were written.\n'
+            + 'Preview plan was ' + args.planId + '; current plan is ' + plan.planId + '. Run environment_scaffold again to preview.',
+        }
+      }
+      if (plan.ok !== true) {
+        return { text: formatScaffoldPlan(plan) }
+      }
+      if (plan.create.length === 0) {
+        return {
+          text: 'Scaffold is already up to date. No files were written and no host approval was requested.\n'
+            + formatScaffoldResult({
+              ok: true,
+              created: [],
+              skipped: plan.skip.map(operation => operation.path),
+              checks: plan.checks,
+              guard: plan.guard,
+              requiresReview: plan.requiresReview,
+              notes: plan.notes,
+            }),
+        }
+      }
+
+      const grant = await approveScaffold(ctx, plan, {
+        agent: exec.agent,
+        signal: exec.signal,
+        callId: exec.callId,
+      })
+      if (!grant.allowed) {
+        return { text: 'Scaffold not applied: host approval was ' + approvalText(grant.outcome)
+          + '. No files were written.\n' + (grant.reason ?? '') }
+      }
+      if (exec.signal?.aborted) {
+        return { text: 'Scaffold not applied: the operation was cancelled after approval. No files were written.' }
+      }
+      const result = applyScaffold(root, plan)
+      return { text: formatScaffoldResult(result) }
     },
   })
 
   ctx.tools.register({
     name: 'verify_environment',
     description:
-      'Run the repository checks recorded in ' + MARKER_FILE + ' (or detected from project files when the '
-      + 'manifest is missing) and report PASS/FAIL per check with a bounded output tail. Run it before '
-      + 'claiming a change works; it is the same runner the Stop guard uses.',
+      'Run repository checks through the single approval-gated execution path. Each selected check asks the host '
+      + 'for its own one-shot approval; refusal or absence yields BLOCKED, never PASS. Results are PASS, FAIL, '
+      + 'SKIPPED, or BLOCKED with coverage and stable diagnostics. mode:"baseline" saves a comparable in-session '
+      + 'baseline; mode:"compare" runs checks and reports new/existing/resolved/unknown against it. No baseline '
+      + 'is persisted to disk.',
     parameters: {
       type: 'object',
       properties: {
+        mode: {
+          type: 'string',
+          enum: ['baseline', 'current', 'compare'],
+          description: 'Defaults to current. baseline captures pre-change results; compare attributes only comparable new/resolved diagnostics.',
+        },
+        checkIds: {
+          type: 'array',
+          description: 'Optional check ids to run (for example ["typecheck", "lint"]). Defaults to every available check.',
+          items: { type: 'string' },
+        },
+        baselineId: {
+          type: 'string',
+          description: 'Baseline id for mode:"compare". Defaults to the latest in-session baseline for this workspace.',
+        },
         checks: {
           type: 'array',
-          description: 'Optional check ids to run (for example ["typecheck", "lint"]). Defaults to every manifest check.',
+          description: 'Deprecated alias for checkIds.',
           items: { type: 'string' },
         },
       },
@@ -169,66 +388,90 @@ export function apply(ctx) {
     output: TEXT_OUTPUT,
     async execute(args, exec) {
       const root = await workspaceOf(ctx, exec)
-      const marker = readMarker(root)
-      const all = normalizeChecks(marker?.checks ?? detect(root).checks)
-      if (all.length === 0) {
-        return { text: 'No checks are configured or detectable. Run environment_scaffold first, or add a check command to ' + MARKER_FILE + '.' }
+      const mode = args.mode ?? 'current'
+      if (!['baseline', 'current', 'compare'].includes(mode)) {
+        return { text: 'Verify not run: mode must be baseline, current, or compare.' }
       }
-      const wanted = Array.isArray(args.checks) ? args.checks : []
+      const read = readManifest(root)
+      let all
+      let source
+      if (read.present) {
+        if (!read.executable) {
+          return { text: 'Verify not run: ' + (read.error ?? 'the verification manifest is not usable')
+            + '\nNo check command was executed.' }
+        }
+        all = read.manifest.checks
+        source = MARKER_FILE
+      } else {
+        all = normalizeChecks(detect(root).checks)
+        source = 'detected project checks (manifest missing)'
+      }
+      if (all.length === 0) {
+        return { text: 'No checks are configured or detectable. Preview environment_scaffold first, or add a check command to ' + MARKER_FILE + '.' }
+      }
+      const wanted = Array.isArray(args.checkIds)
+        ? args.checkIds
+        : (Array.isArray(args.checks) ? args.checks : [])
       const selected = wanted.length > 0 ? all.filter(check => wanted.includes(check.id)) : all
       if (selected.length === 0) {
         return { text: 'None of the requested checks exist. Available: ' + all.map(check => check.id).join(', ') }
       }
-      const outcome = await runChecks(ctx, root, selected, { signal: exec.signal, agent: exec.agent })
-      return { text: formatVerify(outcome) }
+
+      let baseline
+      if (mode === 'compare') {
+        baseline = baselines.find(exec.agent, root, args.baselineId)
+        if (baseline === undefined) {
+          return {
+            text: 'Verify not run: no comparable baseline exists'
+              + (args.baselineId === undefined ? ' for this agent and workspace' : ' with id ' + args.baselineId)
+              + '. Run verify_environment(mode:"baseline") before changing code.',
+          }
+        }
+      }
+      if (activeRuns.has(exec.agent.id)) {
+        return { text: 'Verify not run: another verification or guard execution is already active for this agent.' }
+      }
+
+      activeRuns.add(exec.agent.id)
+      try {
+        const rawOutcome = await runChecks(ctx, root, selected, {
+          agent: exec.agent,
+          signal: exec.signal,
+          callId: exec.callId,
+          toolName: 'verify_environment',
+          mode,
+        })
+        let outcome = rawOutcome
+        let baselineLine
+        if (mode === 'baseline') {
+          const saved = createBaseline(rawOutcome, { root })
+          baselines.save(exec.agent, root, saved)
+          baselineLine = 'Baseline saved: ' + saved.baselineId
+            + ' (in-memory for this session only; no file was written).'
+        } else {
+          if (mode === 'compare') {
+            outcome = attachBaselineDelta(rawOutcome, baseline, {
+              root,
+              selectedCheckIds: selected.map(check => check.id),
+            })
+            baselineLine = 'Compared with baseline: ' + baseline.baselineId
+          }
+          lastOutcomes.set(exec.agent, outcome)
+        }
+        return {
+          text: (baselineLine === undefined ? '' : baselineLine + '\n')
+            + 'Check source: ' + source + '\n'
+            + formatVerifyOutcome(outcome),
+        }
+      } finally {
+        activeRuns.delete(exec.agent.id)
+      }
     },
   })
 
-  ctx.on('agent/turn-stopping', async ({ agent, signal }) => {
-    if (agent === undefined || agent === null) return
+  ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
     try {
-      const root = await ctx.workingDirectory.ensure(agent, signal)
-      const marker = readMarker(root)
-      if (marker === undefined || marker === null) return
-      const guard = marker.guard
-      if (guard === undefined || guard === null || guard.enabled === false) return
-      const all = normalizeChecks(marker.checks)
-      const configured = Array.isArray(guard.checks) ? guard.checks : []
-      const checks = configured.length > 0 ? all.filter(check => configured.includes(check.id)) : all
-      if (checks.length === 0) return
-
-      const outcome = await runChecks(ctx, root, checks, { signal, agent })
-      if (outcome.ok) {
-        guardAttempts.delete(agent)
-        return
-      }
-      const max = Number.isInteger(guard.maxContinuations) ? guard.maxContinuations : 2
-      const attempts = guardAttempts.get(agent) ?? 0
-      if (attempts >= max) return
-      guardAttempts.set(agent, attempts + 1)
-
-      const failed = outcome.results.filter(result => !result.ok)
-      const lines = [
-        'Environment guard: ' + failed.length + ' of ' + outcome.results.length
-          + ' check(s) failed before you stopped. Fix the cause, or state plainly that the failure predates your change.',
-      ]
-      for (const result of failed) {
-        const reason = result.timedOut ? 'timed out' : 'exit ' + (result.exitCode ?? 'none')
-        lines.push('- ' + result.id + ': ' + result.command + ' (' + reason + ')')
-        if (result.error) lines.push('  error: ' + result.error)
-        if (result.output) {
-          const tail = result.output.split('\n').slice(-8).join('\n')
-          lines.push('  ' + tail.replaceAll('\n', '\n  ').slice(0, 1200))
-        }
-      }
-      lines.push('This is guard nudge ' + (attempts + 1) + ' of ' + max + '; after that the guard lets the run stop.')
-      lines.push('Re-run verify_environment after fixing, and never weaken a check just to make it pass.')
-      agent.steer({
-        role: 'user',
-        id: randomUUID(),
-        content: [{ type: 'text', text: lines.join('\n') }],
-        source: { kind: 'environment-first-guard' },
-      })
+      await guard.handle({ agent, turn, signal })
     } catch (error) {
       ctx.logger?.warn?.('environment-first guard skipped: ' + (error instanceof Error ? error.message : String(error)))
     }

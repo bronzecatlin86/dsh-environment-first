@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "环境优先",
-    "description": "新增 Environment First Agent 预设：一个环境改造工程教练，自带可运行的验证闭环。它把代码库当作记忆，把只靠记忆的规则、看不见的边界和重复失败转化为小而可验证的保障，并为新手安装缺失的基线检查。用户交付优先：与任务直接相关、局部且可逆的环境改进可以在同次完成；跨模块重构、新增依赖、全局 lint 或 CI 策略则只提出方案。新建会话时选择该预设即可；它提供环境优先的人格，文件、搜索、终端、网页、后台任务、提问、待办与子代理工具，以及三个工作区工具：environment_audit（报告技术栈与已有检查）、environment_scaffold（不覆盖地写出 .dsh/verify.json、严格 tsconfig、ESLint/Vitest 或 ruff/mypy/pytest 等缺失配置、兜底检查和 CI 工作流）、verify_environment（运行检查），以及一个 Stop 门禁：从 .dsh/verify.json 重跑快速检查。门禁只在该清单存在时生效，并在有限次提醒后放行。另有两个按需技能：harden-environment 与 verify-first。bundle 不修改默认预设；终端和网页操作仍通过 DSH 的常规工具完成。"
+    "description": "新增 Environment First Agent 预设：一个把代码库当作记忆、把重复失败转化为小而可验证保障的环境改造工程教练。它提供三个工作区工具：environment_audit 报告技术栈、已有检查、清单有效性与宿主执行能力；environment_scaffold 默认只预览，只有显式 dryRun:false 且宿主批准后才写入，CI 与工具配置是独立选项，不覆盖既有文件；verify_environment 在逐条宿主批准下运行检查，给出 PASS/FAIL/SKIPPED/BLOCKED 与覆盖信息，并支持会话内基线比较。Stop 提醒默认关闭或仅为 advisory，绝不被描述为强制安全边界。bundle 不修改默认预设，也不把工具参数或项目文件当成执行授权。另有两个按需技能：harden-environment 与 verify-first。"
   }
 }
