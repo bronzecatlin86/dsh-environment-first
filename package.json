@@ -1,0 +1,42 @@
+{
+  "name": "@local/dsh-environment-first",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An environment-first engineering coach preset with a baseline verification loop: audit, scaffold, verify, and a bounded Stop guard.",
+  "type": "module",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "agent-preset",
+    "environment-first",
+    "verification"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check lib/detect.js && node --check lib/run.js && node --check lib/scaffold.js"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "skills",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
