@@ -2,6 +2,14 @@
 
 本文件记录 Environment First bundle 的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循语义化版本。
 
+## [Unreleased]
+
+### Changed
+
+- 修正 README 中“bundle 没有运行时代码”的过时描述，补充安装渠道与版本说明。
+- 修正发布流程：先升版本号，再更新 CHANGELOG，统一提交后打标签。
+- 加入 `keywords` 与 `scripts.check`，把 `CHANGELOG.md` 纳入打包清单。
+
 ## [1.0.0] - 2026-12-22
 
 首个打包基线。
