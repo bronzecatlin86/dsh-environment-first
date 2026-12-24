@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-environment-first",
-  "version": "2.0.0-beta.1",
+  "version": "3.0.0-beta.1",
   "private": true,
   "description": "An environment-first engineering coach preset with plan-first scaffolding and host-approved verification: audit, scaffold plan, baseline deltas, and a bounded advisory/enforce Stop reminder.",
   "type": "module",

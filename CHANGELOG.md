@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [3.0.0-beta.1] - 2026-12-25
+
 ### Added
 
 - 迁移到 DSH `0.4.0-alpha.1`：更新预设对宿主工具注册、`ctx.tools.execute`、`ctx.approval.request()`、`ctx.shell`、`ctx.workingDirectory`、`agent/turn-stopping` 与 `agent.steer` 的兼容验证；在真实隔离 Host 中确认 `environment-first` 预设注册、三个插件工具与内置工具注册、逐条 approval、baseline／compare 和 Stop advisory／enforce 路径可用。

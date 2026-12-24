@@ -40,7 +40,7 @@
 
 - **从插件商店（索引）安装**：在 Plugins 页开启 **Custom plugin indexes**，进入 **Discover**，添加索引源后安装 **Environment First**。DSH 没有中心化商店，索引由发布者自行托管。
 - **本地开发安装**：在 Plugins 页安装 bundle，或由 Agent 调用 `plugin_manager` 的 `install_bundle` 传入本目录路径。
-- **版本与宿主**：`package.json` 的 `version` 遵循 SemVer，变更见 [CHANGELOG.md](CHANGELOG.md)。当前工作区已把 `engines.dsh` 迁移到 `^0.4.0-alpha.1`，不再声明支持 `0.3.x`；最新冻结标签 `2.0.0-beta.1` 只对应 `0.3.0-rc.2`。本轮迁移已通过自动检查、真实打包与 DSH `0.4.0-alpha.1` 隔离 Host 的预设／工具／approval／基线／Stop 冒烟；真实 Web UI 批准交互、真实模型会话与 GUI 验收仍未完成，因此不进入 RC 或正式版。维护者的升级与索引发布步骤见工作区的 `RELEASING.md` 与 `STORE-READINESS.md`。
+- **版本与宿主**：`package.json` 的 `version` 遵循 SemVer，变更见 [CHANGELOG.md](CHANGELOG.md)。当前版本为 `3.0.0-beta.1`，`engines.dsh` 为 `^0.4.0-alpha.1`，不再声明支持 `0.3.x`；此前冻结的 `2.0.0-beta.1` 只对应 `0.3.0-rc.2`。该版本已通过自动检查、真实打包与 DSH `0.4.0-alpha.1` 隔离 Host 的预设／工具／approval／基线／Stop 冒烟；真实 Web UI 批准交互、真实模型会话与 GUI 验收仍未完成，因此不进入 RC 或正式版。维护者的升级与索引发布步骤见工作区的 `RELEASING.md` 与 `STORE-READINESS.md`。
 
 ## 定位：环境改造工程教练
 
