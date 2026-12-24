@@ -1,3 +1,8 @@
+# Enable the official preset registry (disabled by default in dsh-base; web-app and sdk-preset do the same)
+# so these presets also activate in minimal non-web profiles. Zero third-party dependencies.
+- id: agent-preset-registry
+  disabled: false
+
 # Environment First: a focused coding preset plus two on-demand skills.
 # The skills are discovered from this package's skills/ directory. Their bodies
 # are loaded only when the agent calls the skill tool, so they are not always in context.

@@ -9,6 +9,9 @@ import {
 import { runChecks } from './lib/run.js'
 import { applyScaffold, planScaffold } from './lib/scaffold.js'
 import { approvalPolicyFor, approvalService } from './lib/approval.js'
+import { sharedLedgerStore } from './lib/ledger.js'
+import { buildCredentialEvents, currentDefinitionFingerprints, workspaceFingerprint } from './lib/acceptance.js'
+import { resolveRootSessionId } from './lib/root-identity.js'
 
 export const name = 'environment-scaffold'
 export const inject = ['tools', 'shell', 'workingDirectory']
@@ -381,6 +384,10 @@ export function apply(ctx) {
           type: 'string',
           description: 'Baseline id for mode:"compare". Defaults to the latest in-session baseline for this workspace.',
         },
+        taskId: {
+          type: 'string',
+          description: 'Optional Team task id enrolled via team_acceptance. Records real machine verification credentials for that task (requires mode baseline first for compare, or current PASS).',
+        },
         checks: {
           type: 'array',
           description: 'Deprecated alias for checkIds.',
@@ -438,6 +445,19 @@ export function apply(ctx) {
 
       activeRuns.add(exec.agent.id)
       try {
+        const ledgerStore = sharedLedgerStore(ctx.logger)
+        const rootSessionId = resolveRootSessionId(ctx, exec.agent)
+        const ledgerRec = rootSessionId !== undefined ? ledgerStore.ensure(rootSessionId, root) : undefined
+        const enrolledEntry = ledgerRec && typeof args.taskId === 'string' ? ledgerRec.state.tasks[args.taskId] : undefined
+        const snapshotScopes = enrolledEntry?.writeScopes?.length > 0 ? enrolledEntry.writeScopes : []
+        const startEpoch = enrolledEntry?.workEpoch
+        const capturedSeq = ledgerRec?.state.seq ?? 0
+        const beforeWs = mode === 'baseline' ? { hash: undefined, capped: false } : workspaceFingerprint(root, snapshotScopes)
+        const startDefMap = currentDefinitionFingerprints(root)
+        let startBoardTask
+        if (args.taskId !== undefined) { try { startBoardTask = ctx.agentTeams?.getTask?.(exec.agent, args.taskId) } catch {} }
+        const startTaskSignature = startBoardTask ? JSON.stringify([startBoardTask.status, startBoardTask.ownerId, [...(startBoardTask.writeScopes ?? [])].sort(), startBoardTask.subject, startBoardTask.description]) : undefined
+        // Keep immutable string snapshot; do not reference mutable startBoardTask later.
         const rawOutcome = await runChecks(ctx, root, selected, {
           agent: exec.agent,
           signal: exec.signal,
@@ -462,10 +482,51 @@ export function apply(ctx) {
           }
           lastOutcomes.set(exec.agent, outcome)
         }
-        return {
+        let credentialLine
+        if (mode !== 'baseline') {
+          const afterWs = workspaceFingerprint(root, snapshotScopes)
+          const rootIdOk = rootSessionId !== undefined && ledgerRec !== undefined
+          if (!rootIdOk) {
+            if (args.taskId !== undefined) credentialLine = 'No credentials recorded for task ' + args.taskId + ': could not resolve the root Team session (fail-closed).'
+          } else if (afterWs.capped || !afterWs.hash) {
+            credentialLine = 'No verification credentials recorded: workspace snapshot exceeded file-count limits (capped).'
+          } else if (beforeWs.hash !== afterWs.hash) {
+            credentialLine = 'No verification credentials were recorded: workspace files changed while the checks were running.'
+          } else if (args.taskId !== undefined && (enrolledEntry === undefined || ledgerRec.state.tasks[args.taskId]?.workEpoch !== startEpoch)) {
+            credentialLine = 'No credentials recorded for task ' + args.taskId + ': the task is unenrolled or its workEpoch changed (retry/reopen/reassign) during verification.'
+          } else if (args.taskId !== undefined) {
+            let endBoardTask
+            try { endBoardTask = ctx.agentTeams?.getTask?.(exec.agent, args.taskId) } catch {}
+            const sigOf = t => t ? JSON.stringify([t.status, t.ownerId, [...(t.writeScopes ?? [])].sort(), t.subject, t.description]) : undefined
+            const endDefMap = currentDefinitionFingerprints(root)
+            const defsUnchanged = selected.every(check => startDefMap.get(check.id) === endDefMap.get(check.id))
+            if (startTaskSignature !== undefined && (endBoardTask === undefined || sigOf(endBoardTask) !== startTaskSignature || !defsUnchanged)) {
+              credentialLine = 'No credentials recorded for task ' + args.taskId + ': task owner/status/scopes/content or check definitions changed during verification. Re-run on stable state.'
+            } else if (enrolledEntry.mode !== 'machine') {
+              credentialLine = 'Task ' + args.taskId + ' uses manual acceptance; use team_acceptance(action:"verify").'
+            } else {
+              emitCredBatch()
+            }
+          } else {
+            emitCredBatch()
+          }
+          function emitCredBatch() {
+            const events = buildCredentialEvents(outcome, { workspaceHash: afterWs.hash, capturedSeq, pinnedDefinitions: startDefMap })
+            const hasPositive = events.some(e => e.credential.outcomeKind !== 'none')
+            const shouldCommit = events.length > 0 && (args.taskId !== undefined || Object.keys(ledgerRec.state.tasks).length > 0)
+            let commitFailed
+            if (shouldCommit) {
+              const res = ledgerStore.commitBatch(rootSessionId, root, events)
+              if (!res.ok) commitFailed = res.reason
+            }
+            if (commitFailed) credentialLine = 'Credentials NOT saved (ledger persistence failed, fail-closed): ' + commitFailed
+            else if (args.taskId !== undefined) credentialLine = hasPositive ? 'Recorded real machine verification results (snapshot ' + afterWs.hash.slice(0, 12) + ') into the ledger.' : 'No passing results in this run; any prior passing credential for these checks at this snapshot was revoked.'
+          }
+        }        return {
           text: (baselineLine === undefined ? '' : baselineLine + '\n')
             + 'Check source: ' + source + '\n'
-            + formatVerifyOutcome(outcome),
+            + formatVerifyOutcome(outcome)
+            + (credentialLine === undefined ? '' : '\n' + credentialLine),
         }
       } finally {
         activeRuns.delete(exec.agent.id)

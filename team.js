@@ -6,16 +6,31 @@ import {
   shouldAutoEnableTeam,
   TEAM_PROTOCOL,
 } from './lib/team.js'
+import { observeOfficialTaskEvent, sharedLedgerStore } from './lib/ledger.js'
+import { checkCompleteGuard, checkWriteGuard, evaluateTaskAcceptance, workspaceFingerprint } from './lib/acceptance.js'
+import { createTeamAcceptanceTool } from './lib/acceptance-tool.js'
+import { rememberRootSession, resolveRootAgent } from './lib/root-identity.js'
 
 export const name = 'environment-first-team'
-export const inject = ['agentTeams', 'subagents', 'agents', 'systemPrompt']
+export const inject = ['agentTeams', 'subagents', 'agents', 'systemPrompt', 'tools', 'workingDirectory']
 
 const GUARD_SECTION = 'team:environment-first'
 const GUARD_SECTION_RETIREMENT = 'The Environment First Team protocol is no longer available.'
+const GUARDED_TOOLS = ['team_task_update', 'write', 'edit', 'apply_patch', 'environment_scaffold']
 
 export function apply(ctx) {
   const roots = new Set()
   const turns = new Map()
+  const ledgerStore = sharedLedgerStore(ctx.logger)
+
+  function rootAgentOf(agent) {
+    return resolveRootAgent(ctx, agent) ?? agent
+  }
+
+  function workspaceRootSync(rootAgent) {
+    const cwd = rootAgent?.session?.header?.cwd
+    return typeof cwd === 'string' && cwd !== '' ? cwd : (ctx.workingDirectory?.defaultDirectory ?? process.cwd())
+  }
 
   function stateFor(sessionId) {
     let state = turns.get(sessionId)
@@ -27,19 +42,11 @@ export function apply(ctx) {
   }
 
   function enabled(agent) {
-    try {
-      return ctx.agentTeams.isEnabled(agent) === true
-    } catch {
-      return false
-    }
+    try { return ctx.agentTeams.isEnabled(agent) === true } catch { return false }
   }
 
   function isRoot(agent) {
-    try {
-      return ctx.subagents.rootOf(agent) === agent
-    } catch {
-      return false
-    }
+    try { return ctx.subagents.rootOf(agent) === agent } catch { return false }
   }
 
   async function enableForNewRoot(agent, source, signal) {
@@ -47,6 +54,7 @@ export function apply(ctx) {
     const origin = session?.header?.origin
     if (origin === 'subagent') return
     roots.add(session.id)
+    rememberRootSession(agent)
     if (source !== 'startup') return
     if (enabled(agent)) return
     let events = []
@@ -58,7 +66,28 @@ export function apply(ctx) {
   }
 
   function recordEvent(session, event) {
-    if (session === undefined || session === null || !roots.has(session.id)) return
+    if (session === undefined || session === null) return
+    if (event.type === 'team/mode' && event.data?.enabled === true) {
+      roots.add(session.id)
+      rememberRootSession(ctx.agents.get?.(session.id))
+    }
+    if (!roots.has(session.id)) return
+    if (event.type === 'team/task') {
+      const task = event.data?.task
+      const id = task?.id
+      if (id !== undefined) {
+        stateFor(session.id).touched.add(id)
+        const rec = ledgerStore.peek(String(session.id))
+        if (rec !== undefined && rec.healthy && rec.state.tasks[id] !== undefined) {
+          const temp = structuredClone(rec.state)
+          if (observeOfficialTaskEvent(temp, task)) {
+            ledgerStore.commit(String(session.id), undefined, { type: 'epoch', taskId: id, reason: 'official-state-change' })
+          }
+          ledgerStore.commit(String(session.id), undefined, { type: 'board_seen', taskId: id, status: task.status, ownerId: task.ownerId, revision: task.revision, writeScopes: task.writeScopes })
+        }
+      }
+      return
+    }
     if (event.type === 'turn/start') {
       const state = stateFor(session.id)
       state.turn = event.data?.turn
@@ -66,34 +95,37 @@ export function apply(ctx) {
       state.remindedTurn = undefined
       return
     }
-    if (event.type === 'team/task') {
-      const id = event.data?.task?.id
-      if (id !== undefined) stateFor(session.id).touched.add(id)
-      return
-    }
     if (event.type === 'turn/end') turns.delete(session.id)
   }
 
   async function handleStop({ agent, turn, signal }) {
     if (agent === undefined || agent === null) return
-    if (signal?.aborted) return
-    if (!isRoot(agent)) return
-    if (!enabled(agent)) return
+    if (signal?.aborted || !isRoot(agent) || !enabled(agent)) return
     const state = stateFor(agent.session.id)
     if (state.remindedTurn === turn) return
     const touched = state.turn === turn || state.turn === undefined ? state.touched : new Set()
     const tasks = ctx.agentTeams.listTasks(agent)
-    const issues = collectTeamIssues({
-      tasks,
-      touchedIds: touched,
-      rootId: agent.id,
-      statusOf: id => ctx.agents.get(id)?.status,
-    })
+    const rec = ledgerStore.peek(String(agent.session.id))
+    const credentialNotes = []
+    if (rec !== undefined && !rec.healthy) {
+      credentialNotes.push('the EFT verification ledger is unhealthy/unreadable (fail-closed) — inspect or reset .dsh/team-ledger')
+    } else if (rec !== undefined) {
+      const root = workspaceRootSync(agent)
+      for (const id of touched) {
+        const board = tasks.find(t => t.id === id)
+        if (board?.status !== 'completed' || rec.state.tasks[id] === undefined) continue
+        if (!evaluateTaskAcceptance(rec.state, id, { root }).ok) {
+          credentialNotes.push('completed task ' + id + ' has stale/missing EFT acceptance credentials — reopen or re-verify it')
+        }
+      }
+    }
+    const issues = [...collectTeamIssues({
+      tasks, touchedIds: touched, rootId: agent.id, statusOf: id => ctx.agents.get(id)?.status,
+    }), ...credentialNotes]
     if (issues.length === 0) return
     state.remindedTurn = turn
     agent.steer({
-      role: 'user',
-      id: randomUUID(),
+      role: 'user', id: randomUUID(),
       content: [{ type: 'text', text: formatTeamGuardMessage(issues) }],
       source: { kind: 'environment-first-team-guard' },
     })
@@ -119,6 +151,68 @@ export function apply(ctx) {
       ctx.logger?.warn?.('environment-first team guard skipped: ' + (error instanceof Error ? error.message : String(error)))
     }
   })
+
+  if (typeof ctx.tools?.guard === 'function') {
+    ctx.tools.guard(execution => {
+      const agent = execution.agent
+      if (agent === undefined || agent === null) return undefined
+      const name = execution.name ?? execution.toolName
+      const args = execution.arguments ?? execution.args ?? {}
+      if (!GUARDED_TOOLS.includes(name)) return undefined
+      let teamEnabled = false
+      try { teamEnabled = enabled(agent) } catch { teamEnabled = false }
+      if (!teamEnabled) return undefined
+
+      const rootAgent = rootAgentOf(agent)
+      const rootSessionId = String(rootAgent.session.id)
+      const root = workspaceRootSync(rootAgent)
+      try {
+        if (name === 'team_task_update') {
+          if (args?.action !== 'complete') return undefined
+          const rec = ledgerStore.ensure(rootSessionId, root)
+          const boardTaskId = args?.task_id
+          const hasAnyManaged = Object.keys(rec.state.tasks).length > 0 || rec.existsOnDisk
+          // Sync latest board state into a throwaway evaluation view for this specific task (no disk writes in guard).
+          try {
+            const board = ctx.agentTeams.getTask(rootAgent, boardTaskId)
+            const entry = rec.state.tasks[boardTaskId]
+            if (entry !== undefined && board !== undefined) {
+              if ((entry.seenStatus === 'completed' && board.status !== 'completed') || ((entry.seenHasOwner !== (board.ownerId !== undefined)) || (entry.seenHasOwner && entry.seenOwnerId !== board.ownerId))) {
+                // Live board says reopened/owner-changed even if event listener missed it: require fresh epoch.
+                const adjusted = structuredClone(rec.state)
+                adjusted.tasks[boardTaskId].workEpoch += 1
+                adjusted.tasks[boardTaskId].epochStartedSeq = Number.MAX_SAFE_INTEGER
+                return checkCompleteGuard({ rec: { ...rec, state: adjusted }, root, args, getWorkspace: scopes => workspaceFingerprint(root, scopes) })
+              }
+            }
+          } catch {}
+          if (!rec.healthy && !hasAnyManaged) return undefined
+          return checkCompleteGuard({ rec, root, args, getWorkspace: scopes => workspaceFingerprint(root, scopes) })
+        }
+
+        // Write guard: maintainer and ledger-forgery protections apply even before first enrollment.
+        const rec = ledgerStore.ensure(rootSessionId, root)
+        if (!rec.healthy) {
+          return 'Environment First Team: ledger is unhealthy/unreadable (fail-closed); refusing write-tool mutations until repaired. Run environment tools only through verify_environment.'
+        }
+        let tasks = []
+        try { tasks = ctx.agentTeams.listTasks(agent) } catch {}
+        return checkWriteGuard({
+          state: rec.state, tasks, agentId: agent.id, rootId: rootAgent.id, root, toolName: name, args,
+        })
+      } catch (error) {
+        // Fail closed on complete for potentially managed tasks; never silently allow on error.
+        if (name === 'team_task_update' && args?.action === 'complete') {
+          return 'Environment First Team: verification guard encountered an internal error (fail-closed): ' + (error instanceof Error ? error.message : String(error))
+        }
+        return undefined
+      }
+    })
+  }
+
+  if (typeof ctx.tools?.register === 'function') {
+    ctx.tools.register(createTeamAcceptanceTool({ ctx, ledgerStore, enabled }))
+  }
 
   ctx.systemPrompt.section({
     name: GUARD_SECTION,

@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+## [3.1.0-beta.2] - 2026-12-25
+
+### Added
+
+- Team 可信验收账本（M1）：新增 `lib/ledger.js`、`lib/acceptance.js`、`lib/acceptance-tool.js` 与 `team_acceptance` 工具（plan/verify/retry/status/set_maintainer），在官方 Team 板之外只持久化判据、`workEpoch` 与验证凭证，不存第二套任务状态。机器凭证只能由 `verify_environment(taskId)` 的真实 `PASS` 或可比 `no-new-regression` 结果写入；人工验收凭证仅 Lead 可签；全部绑定检查定义指纹与工作区全文件流式哈希快照。
+- 硬门禁与边界守卫：`tools.guard` 同步拦截无有效凭证的 `team_task_update(action:"complete")`、非 `in_progress` 任务写域外写入、非维护者写 `.dsh/verify.json` 或应用 `environment_scaffold`、以及文件工具直接写入 `.dsh/team-ledger`；`agent/turn-stopping` 协调提醒补充纳管任务完成但凭证已过期的检查。
+
+### Fixed
+
+- M1 硬化收口（依据交叉评审逐条修复）：凭证精确绑定当前检查定义指纹（`definitionFingerprint`），同槽位后续 FAIL 撤销旧 PASS；验证结果按开始序号 `capturedSeq` 排序，早启动晚完成的旧 PASS 不会覆盖新启动验证的 FAIL；验证开始/结束双重核对 `workEpoch` 与官方任务 `owner/status/writeScopes/subject/description` 及检查定义，中途变更一律拒发凭证。
+- 账本升级与崩溃恢复：旧版 `.json` 账本自动迁移纳管判据并开启新 `workEpoch`（不复用旧凭证）后归档为 `.json.migrated.bak`；append-only JSONL 重放对进程崩溃产生的末尾残缺行做备份（`.partial-tail.bak`）并物理截断自愈，首行或中间行损坏一律 fail-closed；事件带 `eventId` 幂等去重。
+- 失败关闭（fail-closed）：账本损坏、追加写盘失败或 guard 内部异常时，纳管任务 `complete` 拒绝放行而非退化回“未纳管”；快照使用无时间戳缓存的全文件流式哈希（>1MB 文件不再跳过，`capped` 超限时拒签）。
+- `cordis.patch.yml` 启用官方 `agent-preset-registry`（仅 `disabled: false`，不改 `default` 配置，避免覆盖 profile 默认预设），确保最小非 web profile 下预设可激活。
+
+### Verification
+
+- 新增 `tests/ledger-boundaries.test.js`（旧格式迁移、崩溃残尾自愈、跨进程并发追加、乱序完成不覆盖、验证期间 revision/内容变更拒发凭证），全量 `npm run check` 117 项测试通过。
+- 新增可重复的真实 Host 测试入口 `npm run test:host`（`tests/host-smoke.mjs`，在临时目录创建隔离 `DSH_HOME`，仅加载官方 `dsh-base` + EFT，零第三方插件）：跨三个独立 Host 进程验证①自动开启 Team、无凭证 complete 被拒、真实 `verify_environment` PASS 后 complete 放行；②`ctx.agents.resume` 重启同一根会话后任务板与有效机器凭证恢复、未签 manual 任务继续被拒；③账本首行损坏后新 Host 中 `team_acceptance` 拒绝写入并 fail-closed。
+
 ## [3.1.0-beta.1] - 2026-12-25
 
 ### Added
