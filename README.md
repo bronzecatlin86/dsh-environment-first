@@ -6,7 +6,7 @@
 
 思路来自 [Lauren Tan（Poteto）的公开分享](#设计出处)：少往提示词里塞规则，多把规则变成类型、lint 和测试。
 
-`v3.1.0-beta.3` · Beta（开发中，未公开发行） · 已在 dsh `0.4.0-alpha.1` 验证核心路径，真实浏览器与多轮模型验收未完成 · [变更记录](CHANGELOG.md)
+`v3.1.0-beta.5` · Beta（开发中，未公开发行） · 已在 dsh `0.4.0-alpha.1` 验证核心路径，真实浏览器与多轮模型验收未完成 · [变更记录](CHANGELOG.md)
 
 [它是什么](#它是什么) · [装上以后有什么](#装上以后有什么) · [怎么安装](#怎么安装) · [要花钱吗](#要花钱吗) · [数据在哪、权限到哪](#数据在哪权限到哪) · [已知限制](#已知限制) · [常见问题](#常见问题) · [设计出处](#设计出处) · [开发与许可](#开发与许可)
 
@@ -110,14 +110,14 @@ dsh plugin --profile web add ./environment-first-preset
 
 # 或者用离线包：先打包，再把生成的 .tgz 文件路径传给 add
 cd environment-first-preset && npm pack --pack-destination /tmp && cd ..
-dsh plugin --profile web add /tmp/local-dsh-environment-first-3.1.0-beta.3.tgz
+dsh plugin --profile web add /tmp/local-dsh-environment-first-3.1.0-beta.5.tgz
 ```
 
 装完重启对应的 dsh 进程。bundle 本身零第三方依赖，拷进断网机器也能装；但它要检查的项目如果缺本地依赖，插件不会联网去装。
 
 ### 怎么确认装好了
 
-1. **插件页**显示 `@local/dsh-environment-first` 已启用、版本 `3.1.0-beta.3`，没有「加载失败」。
+1. **插件页**显示 `@local/dsh-environment-first` 已启用、版本 `3.1.0-beta.5`，没有「加载失败」。
 2. **新建任务**的预设菜单「自定义」里出现 Environment First 系列选项。
 3. 对它说一句「跑一下 `environment_audit`」，能收到一份仓库体检报告。
 

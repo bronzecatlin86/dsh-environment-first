@@ -1,0 +1,30 @@
+## 1. Initial verify (FAIL)
+
+Check source: .dsh/verify.json
+Verify: FAIL (2 checks: 1 PASS, 1 FAIL, 0 SKIPPED, 0 BLOCKED)
+Coverage: 2 test(s) observed, 1 passed, 1 failed
+- PASS typecheck — node --check src/index.js (exit 0, 0.0s)
+- FAIL unit — node --test tests/auth.test.js (exit 1, 0.1s)
+        at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+        at Test.postRun (node:internal/test_runner/test:1587:19)
+        at Test.run (node:internal/test_runner/test:1512:12)
+        at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+      generatedMessage: true,
+      code: 'ERR_ASSERTION',
+      actual: 'expired',
+      expected: 'expired:refreshed',
+      operator: 'strictEqual',
+      diff: 'simple'
+    }
+  
+
+## 2. After fix: verify --mode compare (PASS, resolved)
+
+Compared with baseline: baseline-fd92b132e737
+Check source: .dsh/verify.json
+Verify: PASS (2 checks: 2 PASS, 0 FAIL, 0 SKIPPED, 0 BLOCKED)
+Coverage: 2 test(s) observed, 2 passed, 0 failed
+- PASS typecheck — node --check src/index.js (exit 0, 0.0s)
+- PASS unit — node --test tests/auth.test.js (exit 0, 0.1s)
+Baseline: comparable
+  resolved: 1

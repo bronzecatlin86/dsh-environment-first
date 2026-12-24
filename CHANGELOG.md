@@ -2,6 +2,8 @@
 
 本文件记录 Environment First bundle 的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循语义化版本。
 
+## [Unreleased]
+
 ## [3.1.0-beta.5] - 2026-12-25
 
 ### Added
@@ -13,7 +15,8 @@
 
 - `npm run check`：133 项测试全部通过（新增后台推进去抖/停机/单次通知单测与跨任务复发去重提案单测）。
 - `npm run test:host`（M1 跨进程回归）与 `npm run test:m2-host`（角色隔离、四崩溃点恢复、429 模型冷却故障转移）全部通过。
-- 三臂真实 LLM A/B 评测与真实 GUI 验收本轮未执行，仍为已知验证缺口。
+- 冻结前在 `environment-first-preset/` 实跑 `npm run test:host`（M1 跨进程重启与坏账本 fail-closed）与 `npm run test:m2-host`（角色双层只读隔离、四个派单崩溃点跨进程恢复、429 模型冷却故障转移）全部通过；真实模型 `example-provider/example-model` 基础闭环在 `3.1.0-beta.4` 上已连续多次验证通过。
+- 未验证缺口：后台 `set_auto` 在真实 LLM 下的多轮长跑、三臂同预算 A/B 对照评测、真实 Web UI 审批点击与 GUI；正式版与公开上架门禁仍未满足。
 
 
 ## [3.1.0-beta.4] - 2026-12-25

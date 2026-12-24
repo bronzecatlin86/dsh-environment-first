@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="660" viewBox="0 0 1360 660">
+  <rect width="1360" height="660" rx="20" fill="#0b1120"/>
+  <text x="40" y="52" fill="#f8fafc" font-size="24" font-weight="bold" font-family="Noto Sans CJK SC, sans-serif">一次真实的「跑检查 → 改代码 → 基线对比」输出</text>
+  <text x="40" y="84" fill="#94a3b8" font-size="14.5" font-family="Noto Sans CJK SC, sans-serif">调用真实 verify_environment 在临时演示仓库跑出（完整逐字输出见 docs/sample-report.txt；演示仓库未装 tsc，用 node --check 做第一条检查）</text>
+  <rect x="36" y="110" width="632" height="476" rx="12" fill="#111827" stroke="#1e293b"/>
+  <path d="M36 122 a12 12 0 0 1 12-12 h608 a12 12 0 0 1 12 12 v32 h-632 z" fill="#1e293b"/>
+  <circle cx="62" cy="132" r="6" fill="#ef4444"/><circle cx="82" cy="132" r="6" fill="#f59e0b"/><circle cx="102" cy="132" r="6" fill="#22c55e"/>
+  <text x="124" y="138" fill="#cbd5e1" font-size="15" font-family="Noto Sans CJK SC, sans-serif">修改前：verify_environment（mode: "current"）</text>
+  <text x="52" y="186" fill="#cbd5e1" font-size="14" font-family="Liberation Mono, monospace">Check source: .dsh/verify.json</text>
+<text x="52" y="213" fill="#f87171" font-size="14" font-family="Liberation Mono, monospace" font-weight="bold">Verify: FAIL (2 checks: 1 PASS, 1 FAIL, 0 SKIPPED, 0 BLOCKED)</text>
+<text x="52" y="240" fill="#cbd5e1" font-size="14" font-family="Liberation Mono, monospace">Coverage: 2 test(s) observed, 1 passed, 1 failed</text>
+<text x="52" y="267" fill="#4ade80" font-size="14" font-family="Liberation Mono, monospace">- PASS typecheck — node --check src/index.js (exit 0, 0.0s)</text>
+<text x="52" y="294" fill="#f87171" font-size="14" font-family="Liberation Mono, monospace">- FAIL unit — node --test tests/auth.test.js (exit 1, 0.1s)</text>
+<text x="52" y="321" fill="#64748b" font-size="14" font-family="Liberation Mono, monospace">      ...</text>
+<text x="52" y="348" fill="#e2e8f0" font-size="14" font-family="Liberation Mono, monospace">      code: 'ERR_ASSERTION',</text>
+<text x="52" y="375" fill="#fca5a5" font-size="14" font-family="Liberation Mono, monospace">      actual: 'expired',</text>
+<text x="52" y="402" fill="#86efac" font-size="14" font-family="Liberation Mono, monospace">      expected: 'expired:refreshed',</text>
+<text x="52" y="429" fill="#e2e8f0" font-size="14" font-family="Liberation Mono, monospace">      operator: 'strictEqual'</text>
+  <rect x="692" y="110" width="632" height="476" rx="12" fill="#111827" stroke="#1e293b"/>
+  <path d="M692 122 a12 12 0 0 1 12-12 h608 a12 12 0 0 1 12 12 v32 h-632 z" fill="#1e293b"/>
+  <circle cx="718" cy="132" r="6" fill="#ef4444"/><circle cx="738" cy="132" r="6" fill="#f59e0b"/><circle cx="758" cy="132" r="6" fill="#22c55e"/>
+  <text x="780" y="138" fill="#cbd5e1" font-size="15" font-family="Noto Sans CJK SC, sans-serif">修复后：verify_environment（mode: "compare"）</text>
+  <text x="708" y="186" fill="#93c5fd" font-size="14" font-family="Liberation Mono, monospace">Compared with baseline: baseline-fd92b132e737</text>
+<text x="708" y="213" fill="#cbd5e1" font-size="14" font-family="Liberation Mono, monospace">Check source: .dsh/verify.json</text>
+<text x="708" y="240" fill="#4ade80" font-size="14" font-family="Liberation Mono, monospace" font-weight="bold">Verify: PASS (2 checks: 2 PASS, 0 FAIL, 0 SKIPPED, 0 BLOCKED)</text>
+<text x="708" y="267" fill="#cbd5e1" font-size="14" font-family="Liberation Mono, monospace">Coverage: 2 test(s) observed, 2 passed, 0 failed</text>
+<text x="708" y="294" fill="#4ade80" font-size="14" font-family="Liberation Mono, monospace">- PASS typecheck — node --check src/index.js (exit 0, 0.0s)</text>
+<text x="708" y="321" fill="#4ade80" font-size="14" font-family="Liberation Mono, monospace">- PASS unit — node --test tests/auth.test.js (exit 0, 0.1s)</text>
+<text x="708" y="348" fill="#cbd5e1" font-size="14" font-family="Liberation Mono, monospace"></text>
+<text x="708" y="375" fill="#e2e8f0" font-size="14" font-family="Liberation Mono, monospace">Baseline: comparable</text>
+<text x="708" y="402" fill="#4ade80" font-size="14" font-family="Liberation Mono, monospace" font-weight="bold">  resolved: 1</text>
+  <rect x="710" y="500" width="596" height="64" rx="8" fill="#052e16" stroke="#166534"/>
+  <text x="728" y="526" fill="#86efac" font-size="14.5" font-family="Noto Sans CJK SC, sans-serif">PASS 表示 2 条命令都真的跑了且退出码为 0；</text>
+  <text x="728" y="550" fill="#86efac" font-size="14.5" font-family="Noto Sans CJK SC, sans-serif">resolved: 1 表示修掉了基线里的那 1 个既有失败。</text>
+  <text x="40" y="630" fill="#64748b" font-size="14" font-family="Noto Sans CJK SC, sans-serif">说明：文本由本包插件在测试宿主上真实执行（命令经真实 bash/node 子进程运行）后渲染成卡片，非 Web GUI 截图。</text>
+</svg>
