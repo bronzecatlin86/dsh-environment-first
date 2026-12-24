@@ -30,6 +30,15 @@ The mechanism must separate the failure from valid code nearby. Do not add a bro
 
 If the fix would cross modules, add a dependency, change a public interface, or set a global lint or CI policy, propose it with the evidence from step 1 and stop; do not implement it on this pass.
 
+## Working in a Team
+
+When several Environment First agents share a workspace through DSH Team:
+
+- Only the designated environment maintainer (the Lead by default; rotate explicitly when needed) integrates changes to shared verification configuration: `.dsh/verify.json`, scaffold-generated tool configs, and CI. Other members run `environment_audit`, preview `environment_scaffold` plans, and propose; they report those to the maintainer or record a task instead of writing shared config concurrently. Serialize environment changes with official task dependencies; `write_scopes` is not a lock.
+- Treat the same stable diagnostic (check id plus diagnostic id) repeating across tasks or members as a signal for this skill. Evaluate a shared deterministic guard only when the pattern is confirmed; a one-off failure, approval refusal, `BLOCKED` result, timeout, or environment drift is not evidence for a new rule.
+- Use member reports as evidence: task id, check, result, stable diagnostic, evidence path. After a shared manifest, config, or CI change, re-confirm the affected verification basis; do not reuse old baselines or compare results.
+- Keep the change minimal and prove fail-before/pass-after. If it crosses modules, adds dependencies, changes a public interface, or sets a global lint or CI policy, propose it with evidence instead of implementing it on this pass.
+
 ## 4. Prove the check
 
 Run the check on the failing case before the fix and confirm it fails for the intended reason. Apply the fix and confirm it passes. Run the strongest nearby checks. Then remove the old occurrences near the code you touched so the pattern cannot be copied as precedent; do not start a repo-wide rewrite for one fix. If the check passes vacuously or catches only one fixture, return to step 3.

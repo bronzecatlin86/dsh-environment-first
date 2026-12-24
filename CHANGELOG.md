@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [3.1.0-beta.1] - 2026-12-25
+
+### Added
+
+- 新增 `environment-first-team` 预设（界面名称 **Environment First Team**）：完整 Environment First 工具集接入官方 DSH Agent Teams 共享任务板与常驻子代理。预设行 `@local/dsh-environment-first/team`（`team.js`）在无保存选择的新建根会话首次请求前自动开启 Team（写 `team/mode`），注册 `team:environment-first` 协议段，并在 Lead 收尾时给出每轮一次的协调提醒；提醒只读官方任务板与成员状态，不运行命令、不请求批准，不新增并行任务板，也不提供自动唤醒桥或 `team_dispatch`／`team_wait` 工具。
+- `package.json` 增加 `./team` 导出、`team.js` 打包项与语法检查；新增 `tests/team.test.js` 覆盖自动开启、协议段与协调提醒；`tests/preset.test.js` 更新为三个预设共享同一份 Persona 并检查 Team 预设结构。
+- 团队验证闭环（P0）：`TEAM_PROTOCOL` 与 `verify-first` 技能新增团队工作流——Lead 并行写入前建立自己的基线并共享检查项／已知失败／环境约束，任务验收标准点名检查项，成员报告实际检查与 `PASS`／`FAIL`／`SKIPPED`／`BLOCKED`、稳定诊断和证据，相关写入结束后 Lead 用自己的基线做 `compare` 集成验证；`unknown` 与 `BLOCKED` 仍按原语义披露。对应测试覆盖协议与技能文本。
+- 团队环境维护与复发强化（P1/P2）：Team 协议指定可轮换的环境维护者（默认 Lead）统一整合共享验证配置，其他成员只做 audit／预览／建议，并用官方任务依赖串行化环境变更；清单变化后重建验证依据。`harden-environment` 增加 Team 分支：同一稳定诊断跨任务／成员重复出现时评估固化为共享测试、lint、schema 或 CI 检查；一次性错误、审批拒绝、`BLOCKED`、超时与环境漂移不生成规则。相关协议与技能文本测试已覆盖。
+- 文档：README 与使用说明补充 Team 预设的机制、用法和边界；在 DSH `0.4.0-alpha.1` 真实隔离 Host 中确认三预设均注册、Team 自动开启写入 `team/mode`，首次请求同时带官方 Team 工具与 Environment First 工具，并跑通“建任务 → 协调提醒一次 → 子成员 claim → Lead send_message → 成员 complete → Lead 读回”的真实协作闭环；提醒也能发现本轮完成任务新解除阻塞的下游任务。
+
+### Changed
+
+- 减负：常驻 Persona 由约 475 词精简到约 240 词，只保留工程判断原则、自主执行边界与验证真实性；移除“大任务先复述并确认”的强制要求，收尾不再要求固定的“环境改进”小节，工具调用细节与基线流程继续由工具描述和按需技能承担。
+- 宿主 approval 策略为 `never` 时，`verify_environment`、`environment_scaffold` 与 Stop guard 在执行前读取 `overrideOf`／`config.policy`（并兼容 `effectivePolicy`），直接返回 `BLOCKED`／拒绝且不发送注定被拒绝的批准请求（结果带 `approvalRequested:false`，与会话覆盖后的实际拒绝区分）；`environment_audit` 报告当前有效策略。
+- Stop guard 的 `advisory` 只对显式 `FAIL` 提醒；`BLOCKED`（权限不足、缺依赖、取消）不再触发纠正提醒。
+- 新增 `environment-first-lite` 预设（界面名称 Environment First Lite）：与完整版共享同一份 Persona、三个环境工具与两个按需技能，用第一方 `@deepseek-ai/dsh-tool-registry-native` 的 `allow` 固定为 19 个工具；不含待办、子代理、子代理控制及继承的团队／会话工具，不引入任何第三方插件依赖。完整版保留。
+
 ## [3.0.0-beta.1] - 2026-12-25
 
 ### Added

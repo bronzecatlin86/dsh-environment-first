@@ -496,3 +496,131 @@ test('v1 manifests stay byte-identical across audit, Stop, scaffold preview, and
     rm(root)
   }
 })
+test('verify_environment is BLOCKED under a never policy without sending approval requests', async () => {
+  const root = createWorkspace({
+    '.dsh/verify.json': testManifest(),
+  }).root
+  try {
+    const context = createPluginContext({ root, approvalPolicy: 'never' })
+    apply(context.ctx)
+    const result = await tool(context, 'verify_environment').execute({}, fakeExec(createAgent()))
+    assert.match(result.text, /Verify: BLOCKED/)
+    assert.match(result.text, /policy is "never"/)
+    assert.equal(context.calls.approval.length, 0)
+    assert.equal(context.calls.shell.length, 0)
+  } finally {
+    rm(root)
+  }
+})
+
+test('the audit reports the effective never policy without asking anyone', async () => {
+  const root = createWorkspace({
+    '.dsh/verify.json': testManifest(),
+  }).root
+  try {
+    const context = createPluginContext({ root, approvalPolicy: 'never' })
+    apply(context.ctx)
+    const result = await tool(context, 'environment_audit').execute({}, fakeExec(createAgent()))
+    assert.match(result.text, /policy: never — every command will be BLOCKED without a prompt/)
+    assert.equal(context.calls.approval.length, 0)
+  } finally {
+    rm(root)
+  }
+})
+
+test('scaffold apply under a never policy writes nothing and sends no request', async () => {
+  const root = copyFixture('empty-node').root
+  try {
+    const context = createPluginContext({ root, approvalPolicy: 'never' })
+    apply(context.ctx)
+    const result = await tool(context, 'environment_scaffold').execute(
+      { dryRun: false },
+      fakeExec(createAgent()),
+    )
+    assert.match(result.text, /Scaffold not applied/)
+    assert.match(result.text, /policy is "never"/)
+    assert.equal(context.calls.approval.length, 0)
+    assert.equal(existsSync(join(root, '.dsh/verify.json')), false)
+  } finally {
+    rm(root)
+  }
+})
+
+test('the advisory guard does not steer when the host policy is never', async () => {
+  const root = createWorkspace({
+    '.dsh/verify.json': testManifest({
+      guard: { enabled: true, mode: 'advisory', checks: ['unit'], maxContinuations: 1, budgetMs: 5000 },
+    }),
+  }).root
+  try {
+    const context = createPluginContext({ root, approvalPolicy: 'never' })
+    apply(context.ctx)
+    const agent = createAgent()
+    const verified = await tool(context, 'verify_environment').execute({}, fakeExec(agent))
+    assert.match(verified.text, /Verify: BLOCKED/)
+    await context.handlers.get('agent/turn-stopping')({
+      agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    assert.equal(agent.steered.length, 0)
+    assert.equal(context.calls.approval.length, 0)
+    assert.equal(context.calls.shell.length, 0)
+  } finally {
+    rm(root)
+  }
+})
+
+test('the advisory guard ignores a verification BLOCKED by a denied approval', async () => {
+  const root = createWorkspace({
+    '.dsh/verify.json': testManifest({
+      guard: { enabled: true, mode: 'advisory', checks: ['unit'], maxContinuations: 1, budgetMs: 5000 },
+    }),
+  }).root
+  try {
+    const context = createPluginContext({ root, approval: 'rejected' })
+    apply(context.ctx)
+    const agent = createAgent()
+    const verified = await tool(context, 'verify_environment').execute({}, fakeExec(agent))
+    assert.match(verified.text, /Verify: BLOCKED/)
+    await context.handlers.get('agent/turn-stopping')({
+      agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    assert.equal(agent.steered.length, 0)
+  } finally {
+    rm(root)
+  }
+})
+test('the advisory guard still reminds when a FAIL and a BLOCKED check are mixed', async () => {
+  const root = createWorkspace({
+    '.dsh/verify.json': testManifest({
+      checks: [
+        { id: 'fails', kind: 'test', command: 'node fails.test.js', required: true, timeoutMs: 10_000, cost: 'quick', source: 'test' },
+        { id: 'blocked', kind: 'test', command: 'node blocked.test.js', required: true, timeoutMs: 10_000, cost: 'quick', source: 'test' },
+      ],
+      guard: { enabled: true, mode: 'advisory', checks: ['fails', 'blocked'], maxContinuations: 1, budgetMs: 5000 },
+    }),
+  }).root
+  try {
+    const context = createPluginContext({
+      root,
+      approval: (_request, count) => count === 1 ? 'allowed-once' : 'rejected',
+      shellResult: { exitCode: 1, stdout: { text: 'FAIL: boom\n' }, stderr: { text: '' } },
+    })
+    apply(context.ctx)
+    const agent = createAgent()
+    const verified = await tool(context, 'verify_environment').execute({}, fakeExec(agent))
+    assert.match(verified.text, /Verify: FAIL \(2 checks: 0 PASS, 1 FAIL, 0 SKIPPED, 1 BLOCKED\)/)
+    await context.handlers.get('agent/turn-stopping')({
+      agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    assert.equal(agent.steered.length, 1)
+    assert.match(agent.steered[0].content[0].text, /advisory/)
+  } finally {
+    rm(root)
+  }
+})

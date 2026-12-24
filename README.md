@@ -13,6 +13,8 @@
 ## 包含什么
 
 - Agent 预设 `environment-first`（界面名称 **Environment First**）：环境优先的编码 Agent，包含双目标人格，文件、搜索、终端、后台任务、网页、提问、待办与子代理委托工具。
+- Agent 预设 `environment-first-lite`（界面名称 **Environment First Lite**）：与完整版共用同一份人格、三个验证工具与两个按需技能，但用 `@deepseek-ai/dsh-tool-registry-native` 的 `allow` 固定为 19 个工具的显式白名单——不含 `todo_write`、`subagent`、`subagent_fork`、子代理控制，也不含继承的团队／会话工具。无需任何第三方插件。
+- Agent 预设 `environment-first-team`（界面名称 **Environment First Team**）：在完整版工具集上接入官方 DSH Agent Teams。选此预设的新根会话会自动开启 Team，首次请求即带官方共享任务板与常驻子代理工具；插件另加一段 Team 协议和一个有界的协调提醒。详见下文。
 - 按需技能 `harden-environment`：当某条规则只活在记忆里、边界对编译器不可见、不变式无法被检查、同类错误重现，或 review 反复指出同一件事时，把缺口变成最小、可验证的保障。
 - 按需技能 `verify-first`：在声称改动可用之前，用真实运行与可展示的产物给出验证证据。
 - 两个技能只有一行描述常驻技能目录，正文只在 Agent 调用 `skill` 工具时进入上下文。
@@ -20,7 +22,7 @@
 
 | 工具／机制 | 作用 |
 |---|---|
-| `environment_audit` | 只读体检：技术栈、已有检查、清单 schema 与有效性、guard 模式、CI，以及当前宿主是否具备 shell／approval 能力；不写文件、不跑检查 |
+| `environment_audit` | 只读体检：技术栈、已有检查、清单 schema 与有效性、guard 模式、CI，当前宿主是否具备 shell／approval 能力及有效 approval 策略；不写文件、不跑检查 |
 | `environment_scaffold` | 默认只返回计划。计划列出 `create`／`skip`／`conflict`／`requiresApproval`、影响范围、检查命令、`planId`、guard 与 CI 选项；显式 `dryRun:false` 仍须宿主批准后才写入，且不覆盖既有文件 |
 | `verify_environment` | 通过唯一执行入口逐条运行检查；每条命令单独申请宿主批准。结果是 `PASS`／`FAIL`／`SKIPPED`／`BLOCKED`，带覆盖信息、稳定诊断标识、有界输出与基线差异；支持 `baseline`／`current`／`compare` 三种模式 |
 | Stop 提醒 | `guard.mode` 为 `off`／`advisory`／`enforce`。新清单默认关闭；`advisory` 只提醒；`enforce` 只运行显式选中的 `cost:"quick"` 检查，每条命令仍需逐次宿主批准。它不是提交拦截 |
@@ -40,7 +42,7 @@
 
 - **从插件商店（索引）安装**：在 Plugins 页开启 **Custom plugin indexes**，进入 **Discover**，添加索引源后安装 **Environment First**。DSH 没有中心化商店，索引由发布者自行托管。
 - **本地开发安装**：在 Plugins 页安装 bundle，或由 Agent 调用 `plugin_manager` 的 `install_bundle` 传入本目录路径。
-- **版本与宿主**：`package.json` 的 `version` 遵循 SemVer，变更见 [CHANGELOG.md](CHANGELOG.md)。当前版本为 `3.0.0-beta.1`，`engines.dsh` 为 `^0.4.0-alpha.1`，不再声明支持 `0.3.x`；此前冻结的 `2.0.0-beta.1` 只对应 `0.3.0-rc.2`。该版本已通过自动检查、真实打包与 DSH `0.4.0-alpha.1` 隔离 Host 的预设／工具／approval／基线／Stop 冒烟；真实 Web UI 批准交互、真实模型会话与 GUI 验收仍未完成，因此不进入 RC 或正式版。维护者的升级与索引发布步骤见工作区的 `RELEASING.md` 与 `STORE-READINESS.md`。
+- **版本与宿主**：`package.json` 的 `version` 遵循 SemVer，变更见 [CHANGELOG.md](CHANGELOG.md)。当前版本为 `3.1.0-beta.1`，`engines.dsh` 为 `^0.4.0-alpha.1`，不再声明支持 `0.3.x`；此前冻结的 `2.0.0-beta.1` 只对应 `0.3.0-rc.2`。该版本已通过自动检查、真实打包与 DSH `0.4.0-alpha.1` 隔离 Host 的预设／工具／approval／基线／Stop 冒烟，并确认 `environment-first-team` 的注册、Team 自动开启与首次请求工具面；真实 Web UI 批准交互、真实模型会话与 GUI 验收仍未完成，因此不进入 RC 或正式版。维护者的升级与索引发布步骤见工作区的 `RELEASING.md` 与 `STORE-READINESS.md`。
 
 ## 定位：环境改造工程教练
 
@@ -50,7 +52,7 @@
 
 - **主动发现**：工作中留意只靠记忆的规则、编译器看不见的边界、没有检查能观察的不变式、每次 review 都重复的约定。不是每个任务都必须找出一个缺口，没有值得改的就停。
 - **有限实施**：只有与当前任务直接相关、局部、可逆，并能用现有机制验证的改进才在同次完成；跨模块重构、新增依赖、全局 lint 或 CI 策略、公共接口调整默认只提出方案。
-- **教练式输出**：发现真实缺口时，在交付结果后附一条简短的「环境改进」——缺口、最小改造、验证方式，并标明已实施还是建议。没有则不写。
+- **教练式输出**：发现真实缺口时，在最终回答里用自然语言说明——缺口、最小改造、验证方式，以及已实施还是建议；不要求固定小节。简单任务只报告修复与检查即可。
 
 ## 可信执行与安全模型
 
@@ -59,10 +61,21 @@
 - **清单位于仓库，授权不在清单里**。仓库里的 `.dsh/verify.json` 可以被模型或提交者修改，因此它只描述检查，不构成执行许可。清单里的任何布尔值、`guard.enabled` 或工具参数都不是用户同意证明。
 - **每条命令逐次申请宿主批准**。运行时插件通过 DSH `0.4.0-alpha.1` 的 `ctx.approval.request()` 请求 `allowed-once`。没有 approval 服务、用户拒绝、取消、审计失败或请求异常都得到 `BLOCKED`，不会退回“先跑再看看”。
 - **批准只绑定那一次运行**。生成命令、工作目录、超时与副作用会写入批准理由；批准后执行的检查对象是批准前捕获的不可变快照，不会在等待批准时重新读取被修改的清单。宿主没有持久授权存储，本插件也不伪造一个。
-- **当前 `never` 策略会直接拒绝**。这是宿主的正常行为，插件不会改策略、不会重试绕过，也不会把拒绝包装成通过。
+- **`never` 策略在执行前短路**。插件在发起批准请求前读取会话的有效策略；策略为 `never` 时直接返回 `BLOCKED`／拒绝，不发送注定被拒绝的请求，也不改策略、不重试绕过、不把拒绝包装成通过。策略无法读取时仍逐条请求并 fail closed。
 - **scaffold 的写入单独授权**。`dryRun:false` 只是意图；没有宿主批准不会写文件。旧计划在预览后遇到目标文件或清单变化会被拒绝并要求重新规划。
 - **guard 默认不是强制边界**。新清单默认 `guard.mode:"off"`；旧 schema 1 的 `guard.enabled:true` 也只读降级为 `advisory`。`enforce` 是显式配置的有界本回合纠正，不拦截提交或 PR，也不替代 CI。
 - **CI 不受 DSH 批准链约束**。生成 CI 文件需要独立写入批准，但一旦提交，工作流由 CI 主机在 push／pull request 时自行运行，不会逐条要求 DSH approval。
+
+## Environment First Team
+
+第三个预设 `environment-first-team` 以官方 DSH Agent Teams 为协作底座，使用官方共享任务板和常驻子代理，不引入并行任务板、调度器或新的 Team 工具。它复用完整 Environment First 的工具、人格、两个技能与验证闭环，并增加以下机制：
+
+- **自动开启官方 Team**：选此预设新建根会话时，`@local/dsh-environment-first/team` 在首次模型请求前调用官方 `ctx.agentTeams.setEnabled(root, true)`，把选择写入会话日志的 `team/mode` 事件。已显式保存的 Team 选择、恢复会话与子代理不会被覆盖；用户之后在菜单关闭 Team 也不会被重新打开。官方 Team 工具（`team_task_create`／`team_task_list`／`team_task_get`／`team_task_update`）出现时，`send_message`、`list_agents`、`wait_agent` 等也同时可用。
+- **Team 协议段**：插件以 `team:environment-first` prompt section 补充官方 `team:policy` 之外的 Environment First 行为要求——共享任务板是唯一共享任务状态；分配或解除阻塞后用 `send_message` 通知 owner；`wait_agent` 只等会回信的成员；成员 `complete` 只是报告，不等于验证。团队验证按闭环执行：Lead 在并行写入前建立自己的 `verify_environment(mode:"baseline")` 基线，并在任务或消息里共享检查项、已知失败与环境约束；任务验收标准写明相关检查项（或说明为何不适用）；成员通过 `verify_environment` 或可复查路径/运行结果验证，报告必须含任务 ID、实际运行的检查及 `PASS`／`FAIL`／`SKIPPED`／`BLOCKED`、稳定诊断、证据路径和遗留问题；相关写入完成后，Lead 用自己的基线跑 `mode:"compare"` 检查集成结果，局部通过不能代替集成验证；检查定义／依赖文件／环境／基线不再可比时报告 `unknown` 并重建基线，`BLOCKED` 不等于通过。这段只在 Team 开启时进入系统提示。
+- **团队环境维护与复发强化**：协议指定一名可轮换的环境维护者（默认 Lead），统一整合 `.dsh/verify.json`、脚手架生成配置与 CI 的共享变更；其他成员只做 `environment_audit`、预览 `environment_scaffold`、提建议，并用官方任务依赖串行化环境变更；清单变化后重建验证依据。同一稳定诊断（检查项 + 诊断 ID）跨任务或成员重复出现时，维护者用 `harden-environment` 评估固化为共享测试、lint、schema 或 CI 检查；一次性错误、审批拒绝、`BLOCKED`、超时与环境漂移不生成规则。`write_scopes` 仍不是锁。
+- **有界协调提醒**：Lead 结束一轮时，若本轮触碰的任务仍未完成、有 ready 但无人推进的任务（含本轮完成的任务刚刚解除阻塞的下游任务）、或任务 owner 仍在运行，插件通过 `agent.steer` 给一次 `environment-first-team-guard` 提醒，要求唤醒 owner、认领或分配工作、或明确说明阻塞。它只读官方任务板与成员状态，不运行命令、不请求批准、不自动创建成员，也不拦截最终答复；每轮最多一次，下一轮重置。
+
+边界与取舍：官方任务变更不会唤醒 `wait_agent`，也不会自动启动 owner；本预设沿用官方 pull 语义，不提供自动唤醒桥或 `team_dispatch`／`team_wait` 工具，由 Lead 用 `send_message` 显式推进。`complete` 不设硬门禁，因为研究、文档等任务没有可机械执行的检查；团队验证闭环由协议与 `verify-first` 技能驱动，Lead 仍需按证据判断，未达标用 `reopen` 进入修复，插件不会自动聚合成员结果或替 Lead 执行集成验证。环境维护者是协议约定，不是文件锁；跨成员复发诊断也不会被插件自动检测或自动转成规则。基线仍按 Agent 独立保存；跨成员共享的是环境事实、任务描述与证据，不是私有 baselineId。可选的受控自动唤醒、共享运行状态展示与真实模型多轮会话验证留待后续；Team 预设需要宿主提供官方 `agentTeams`、`subagents`、`agents`、`systemPrompt` 服务（DSH 0.4 的 base bundle 默认提供）。
 
 ## 验证清单与门禁
 
@@ -121,7 +134,7 @@
 | feature map、自定义 CLI（确定性部分写成代码，只把判断留给 Agent）、可持续维护的 verification skill。 | `verify-first` 第 4 步。 |
 | 用验证 artifacts 做 review（视频、截图、diagram、formal verification）。 | `verify-first` 第 5 步；人格要求报告实际跑过的检查或产物。 |
 | 运行时验证 → 属性测试 → 形式化验证（TLA+、Lean）；早期不要过早形式化。 | `harden-environment` 第 6 步、`verify-first` 第 2 步。 |
-| 瓶颈是表达意图；用 in your own words 复述、grill me 确认理解。 | 人格：大或模糊的任务前，用自己的话复述目标、范围与约束并确认。 |
+| 瓶颈是表达意图；用 in your own words 复述、grill me 确认理解。 | 按需：需求清晰时自主执行；只有缺失的产品决策、凭据或不可逆操作才确认。不强制复述。 |
 | 内外循环、coordinator／chief-of-staff、用 subagent 并行。 | 预设挂了 `subagent`、`subagent_fork` 与 subagent 控件；外层自动化不在通用预设范围内。 |
 | review 要抽样；反复出现的问题要改环境，而不是改单个 Agent。 | 与 `harden-environment` 一致；列为使用方式，不假装是强制执行。 |
 | skills 要小，随模型变强要缩小甚至删除；skill 描述也占上下文；可用 disable-model-invocation 防污染。 | 只保留两个技能、描述各一句；不设 disable-model-invocation（需让模型在合适时机发现），上下文代价可接受。 |
@@ -139,20 +152,24 @@
 ## 边界
 
 - 这是一个预设，不是强制策略。它不会拦截写注释、Markdown 或新规则文件；行为取决于模型是否遵循人格与按需技能。
+- `environment-first-lite` 的 `allow` 是固定白名单：MCP 工具、`team_task_*`、`session_send_message` 等不在名单里的工具不会出现；需要这些能力时用完整版，或自行调整预设的白名单。
 - 工具只面向本地工作区：DSH 0.4 的远程执行主机选择不在支持范围。宿主会在调用前以 `HOST_UNSUPPORTED` 拒绝三个工具，Stop 提醒也会跳过，而不会读取本机清单或把远端任务误归因到本地。
 - 它不替仓库安装 lint、测试或类型系统，也不决定某个具体约束该用什么机制。仓库已有的规范优先。
 - 没有添加通用 Guard：注释是否必要、Markdown 是否受用户委托，都难以可靠地机械判定；把个人偏好做成全局禁令会产生误伤。
 - 未包含 Poteto 的 Pstack skill 库、eval playbook、外层循环自动化（Grokbot／Cursor Projects）、按仓库生成 feature map 的工具。这些依赖具体平台或仓库评测，通用预设不做假装。
 - “封禁 99% 注释”“禁 useEffect”“需要 nuance 就禁用”是 Poteto 在 Grokbot／Dune 的具体激进实践，不是无条件要求。预设采用可迁移的部分：默认不写叙述注释，注释只为不可推导的约束或工具指令；API 需要 nuance 时先考虑重构。始终以仓库已有规范优先，旧模式只清理本次改动附近的，不为一次修复发起全仓重构。
-- 教练模式仍由模型自行判断，不会因为选了预设就每次自动产出一条“环境改进”。它也不保证跨模块重构会被正确提议；涉及公共接口与全局策略时，仍以用户决定为准。
-- Stop 提醒是**有界的会话纠正**，不是不可绕过的强制安全边界。它不拦截写文件、提交或 PR，也不替换仓库自己的 CI。`enforce` 没有基线时不会归因；宿主选择 `never` 时，每条检查都会因批准被拒绝而 `BLOCKED`。
+- 教练模式仍由模型自行判断，不会因为选了预设就每次自动产出一条“环境改进”，也不要求固定小节。它也不保证跨模块重构会被正确提议；涉及公共接口与全局策略时，仍以用户决定为准。
+- Stop 提醒是**有界的会话纠正**，不是不可绕过的强制安全边界。它不拦截写文件、提交或 PR，也不替换仓库自己的 CI。`enforce` 没有基线时不会归因；宿主选择 `never` 时，验证在执行前直接 `BLOCKED`（不发送批准请求），guard 不提醒也不执行。
 - `environment_scaffold` 不安装依赖。没有可识别技术栈的仓库会拒绝生成；兜底脚本对 Node 做语法检查与 `node --test`，对 Python 做 `py_compile` 与 unittest discovery，不等于类型检查或完整测试。
 - 没有浏览器控制工具：前端页面验收仍需要你提供截图或让带浏览器工具的预设完成。
 - 当前版本没有“首轮主动发现＋缓存＋按优先级排名”的自动缺口扫描；`environment_audit` 只报告配置事实与简单缺口。人格仍会主动留意结构性问题，但这不是机械保证。
 - 基线只存在当前会话内存中，跨会话或重启需要重新建立；没有把检查结果写盘为长期证据。
+- Environment First Team 把协作建立在官方 Team 之上，因此继承官方限制：任务就绪、分配或完成不会启动成员，也不会结束 `wait_agent`；`write_scopes` 只是建议，不是文件锁；任务完成由成员自报。插件不会绕过这些限制，也不会自动重试、取消或派发任务。
+- Team 的协调提醒是每轮一次的有界 `agent.steer`，不是验收硬门禁；它只在任务被本轮触碰或 owner 仍在运行时提醒，故意留在板上的历史任务不会反复触发。用户中止本轮或无 Team 权限时不会提醒。
+- Team 预设只对新建根会话自动开启 Team；恢复的会话保留原选择，子代理继承根的状态。非 Team 预设完全不受这段插件影响。
 
 ## 验证
 
-当前实现已通过 `npm run check`／`node --test`、实际 `npm pack --dry-run` 文件清单核对，以及 DSH `0.4.0-alpha.1` 隔离 Host 验证：在临时 `web` profile 中启动真实 Host，`agentPresets/list` 注册 `environment-first` 且无 broken 诊断；创建绑定该预设的 Agent 后确认三个工具与内置工具均已注册，并通过真实 `ctx.tools.execute`、`ctx.approval.request()` 与本地 `ctx.shell` 跑通 audit、scaffold 只读计划、baseline／compare 和逐条批准；Stop 的 advisory 与 enforce 路径也经真实 `agent/turn-stopping`、`agent.steer` 触发，enforce 中的检查再次经过宿主批准。确定性测试覆盖了：approval 拒绝／缺失／异常时零执行、单次授权不能复用于第二条命令、批准期间修改清单不改变已批准命令、缺失前置依赖不下载也不执行、schema 1 只读兼容、未知 schema 拒绝、重复 ID 拒绝、超时与缺失退出码为 `BLOCKED`、零测试为 `SKIPPED`、语法覆盖与行为覆盖分离、基线 `new`／`existing`／`resolved`／`unknown`、截断输出不归因、scaffold 默认零写入、预览失效、重复应用零差异、旧配置不覆盖、重复检查 ID、既有兜底脚本识别、空快速检查不回退、guard 默认不执行，以及生成脚本的 Node 覆盖标记。另有确定性复发实验（`tests/recurrence.test.js`）：fixture 的既有检查看不见隐藏缺陷，加入最小回归测试后失败、修复后通过、保留保护并重新引入相同缺陷时再次失败，修复后加入无关文档改动不会误报；以及 DSH 0.4 非本地执行主机下 Stop 提醒跳过本地读取的测试。自动测试使用模拟宿主，证明控制流与仓库检查能拦住复发，不替代真实宿主或模型验证。
+当前实现已通过 `npm run check`／`node --test`、实际 `npm pack --dry-run` 文件清单核对，以及 DSH `0.4.0-alpha.1` 隔离 Host 验证：在临时 `web` profile 中启动真实 Host，`agentPresets/list` 注册 `environment-first` 且无 broken 诊断；创建绑定该预设的 Agent 后确认三个工具与内置工具均已注册，并通过真实 `ctx.tools.execute`、`ctx.approval.request()` 与本地 `ctx.shell` 跑通 audit、scaffold 只读计划、baseline／compare 和逐条批准；Stop 的 advisory 与 enforce 路径也经真实 `agent/turn-stopping`、`agent.steer` 触发，enforce 中的检查再次经过宿主批准。确定性测试覆盖了：approval 拒绝／缺失／异常时零执行、单次授权不能复用于第二条命令、批准期间修改清单不改变已批准命令、缺失前置依赖不下载也不执行、schema 1 只读兼容、未知 schema 拒绝、重复 ID 拒绝、超时与缺失退出码为 `BLOCKED`、零测试为 `SKIPPED`、语法覆盖与行为覆盖分离、基线 `new`／`existing`／`resolved`／`unknown`、截断输出不归因、scaffold 默认零写入、预览失效、重复应用零差异、旧配置不覆盖、重复检查 ID、既有兜底脚本识别、空快速检查不回退、guard 默认不执行，以及生成脚本的 Node 覆盖标记。另有确定性复发实验（`tests/recurrence.test.js`）：fixture 的既有检查看不见隐藏缺陷，加入最小回归测试后失败、修复后通过、保留保护并重新引入相同缺陷时再次失败，修复后加入无关文档改动不会误报；以及 DSH 0.4 非本地执行主机下 Stop 提醒跳过本地读取的测试。减负与审批适配另有测试覆盖：`never` 策略下 verify／scaffold／guard 零批准请求、零执行，audit 报告有效策略，advisory 不因 `BLOCKED` 提醒。预设结构另有静态测试（`tests/preset.test.js`）：三个预设共享同一份 Persona、Lite 不含 todo／子代理行、`allow` 白名单精确为 19 个工具、Team 预设带完整工具集与 Team 运行时行。Team 另有确定性测试（`tests/team.test.js`）：自动开启只在无保存选择的新根启动会话发生、尊重显式选择／恢复／子代理来源、只读取子会话自有事件、开启失败会传播；协调提醒只提醒本轮触碰或 owner 仍在运行的任务、忽略中止／子代理／关闭的 Team 与历史任务、每轮一次且能容忍任务板读取失败；协议文本与 `verify-first` 技能包含团队验证闭环（基线、检查项、成员证据格式、Lead 集成 compare、unknown 与 BLOCKED 语义）；协议与 `harden-environment` 技能还包含环境单一维护者、任务依赖串行化与跨成员稳定诊断复发强化，且阈值明确排除审批拒绝、`BLOCKED`、超时与环境漂移。真实隔离 Host 中另已确认：`environment-first-team` 与原有两预设均注册成功；以该预设创建新根 Agent 后 Team 被开启并写入 `team/mode`，首次请求同时看到官方 Team 工具与 Environment First 工具，系统提示同时含官方 `team:policy` 与 `team:environment-first`。同一 Host 还跑通一次真实协作闭环：Lead 用官方 `team_task_create` 建任务，`agent/turn-stopping` 触发一次协调提醒（同一轮再次触发不重复），子成员通过官方 `team_task_update` claim，Lead 用 `send_message` 通知，成员用 `team_task_update` complete，Lead 用 `team_task_get` 读回完成状态。自动测试使用模拟宿主，证明控制流与仓库检查能拦住复发，不替代真实宿主或模型验证。
 
-**尚未验证**：真实 Web UI 的批准点击交互（上述 Host 验证由宿主侧 approval answerer 返回 `allowed-once`，未走浏览器面板）、真实模型多轮会话中的预设与 Stop 行为、GUI 中插件描述与图标渲染、真实仓库上的完整 Node／Python 工具链。此前的 1.0.0 会话验证不能替代这些检查。只有完成这些验证后，才能把 README 的能力声明更新为“已在真实会话验证”。
+**尚未验证**：真实 Web UI 的批准点击交互（上述 Host 验证由宿主侧 approval answerer 返回 `allowed-once`，未走浏览器面板）、真实模型多轮会话中的预设与 Stop 行为、Environment First Team 在真实模型多轮会话中的自动开启、协作提醒与成员互聊体验、Environment First Lite 在真实 Host 中的 `tool-registry-native` allow 覆盖与工具体验、GUI 中插件描述与图标渲染、真实仓库上的完整 Node／Python 工具链。此前的 1.0.0 会话验证不能替代这些检查。只有完成这些验证后，才能把 README 的能力声明更新为“已在真实会话验证”。

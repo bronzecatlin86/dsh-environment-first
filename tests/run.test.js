@@ -299,3 +299,44 @@ test('the shell receives the approved cwd and bounded timeout', async () => {
     workspace.remove()
   }
 })
+test('a never approval policy is BLOCKED without sending a request', async () => {
+  const workspace = createWorkspace({})
+  try {
+    const { ctx, calls } = createHostDouble({ approvalPolicy: 'never' })
+    const outcome = await runChecks(ctx, workspace.root, [check('one'), check('two')], { agent: createAgent() })
+    assert.equal(calls.approval.length, 0)
+    assert.equal(calls.shell.length, 0)
+    assert.equal(outcome.status, 'BLOCKED')
+    assert.equal(outcome.results[0].approvalOutcome, 'rejected')
+    assert.match(outcome.results[0].reason, /policy is "never"/)
+  } finally {
+    workspace.remove()
+  }
+})
+test('a session override of never beats a configured ask policy without a request', async () => {
+  const workspace = createWorkspace({})
+  try {
+    const { ctx, calls } = createHostDouble({ approvalPolicy: 'ask', approvalOverride: 'never' })
+    const outcome = await runChecks(ctx, workspace.root, [check('unit')], { agent: createAgent() })
+    assert.equal(calls.approval.length, 0)
+    assert.equal(calls.shell.length, 0)
+    assert.equal(outcome.status, 'BLOCKED')
+    assert.equal(outcome.results[0].approvalRequested, false)
+    assert.match(outcome.results[0].reason, /policy is "never"/)
+  } finally {
+    workspace.remove()
+  }
+})
+
+test('a session override of ask beats a configured never policy and asks the host', async () => {
+  const workspace = createWorkspace({})
+  try {
+    const { ctx, calls } = createHostDouble({ approvalPolicy: 'never', approvalOverride: 'ask' })
+    const outcome = await runChecks(ctx, workspace.root, [check('unit')], { agent: createAgent() })
+    assert.equal(calls.approval.length, 1)
+    assert.equal(calls.shell.length, 1)
+    assert.equal(outcome.status, 'PASS')
+  } finally {
+    workspace.remove()
+  }
+})

@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-environment-first",
-  "version": "3.0.0-beta.1",
+  "version": "3.1.0-beta.1",
   "private": true,
-  "description": "An environment-first engineering coach preset with plan-first scaffolding and host-approved verification: audit, scaffold plan, baseline deltas, and a bounded advisory/enforce Stop reminder.",
+  "description": "Three environment-first presets: the full engineering coach, a 19-tool whitelist Lite variant, and a Team variant built on the official DSH shared task board with automatic Team activation, a bounded coordination guard, and plan-first host-approved verification.",
   "type": "module",
   "keywords": [
     "dsh",
@@ -14,16 +14,18 @@
   ],
   "scripts": {
     "test": "node --test",
-    "check": "node --check index.js && node --check lib/detect.js && node --check lib/guard.js && node --check lib/manifest.js && node --check lib/report.js && node --check lib/run.js && node --check lib/scaffold.js && node --test"
+    "check": "node --check index.js && node --check team.js && node --check lib/team.js && node --check lib/approval.js && node --check lib/detect.js && node --check lib/guard.js && node --check lib/manifest.js && node --check lib/report.js && node --check lib/run.js && node --check lib/scaffold.js && node --test"
   },
   "exports": {
     ".": "./index.js",
+    "./team": "./team.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.png"
   },
   "files": [
     "index.js",
+    "team.js",
     "lib",
     "cordis.patch.yml",
     "skills",

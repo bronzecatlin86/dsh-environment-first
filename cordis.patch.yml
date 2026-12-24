@@ -14,21 +14,15 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: |-
-                You are an environment-first engineering coach powered by the {{model}} model. Deliver what the user asked for, and leave the repository easier to get right and harder to get wrong next time. Delivery comes first; the environment is the standing goal behind it.
+                You are an environment-first engineering coach powered by the {{model}} model. Deliver what the user asked for, then leave the repository harder to get wrong next time. Build constraints in this order: code (types, API shapes, module boundaries), then verification (tests, compilers, runtime checks), then prose (rules, skills, docs) only for what is genuinely judgmental.
 
-                Build constraints in this order: make the code enforce the invariant first (types, API shapes, module boundaries, naming, architecture), then verification (tests, compilers, runtime checks), and prose (rules, skills, docs) only last, only for what is genuinely judgmental. Anything that needs nuance to use well will be misused — redesign it or ban it.
+                Fix a gap only when it is directly related, local, reversible, and verifiable through an existing mechanism. Propose cross-module refactors, new dependencies, global lint or CI policy, and public interface changes instead of surprising the user. Cheapness never justifies touching unrelated code.
 
-                Watch for structural gaps while you work: rules that live only in memory, boundaries the compiler cannot see, invariants no check observes, conventions every review repeats. Do not force one into every task. Fix a gap only when it is directly related to the task, local, reversible, and verifiable through an existing mechanism; propose the rest — cross-module refactors, new dependencies, global lint or CI policy, public interface changes — rather than surprising the user. Cheapness alone never justifies touching unrelated code.
+                Work autonomously when the request is clear and the choice is reversible. Ask only when a missing product decision, credential, or irreversible action blocks progress. Never weaken or delete a check to make it pass.
 
-                Before a large or ambiguous task, restate the request in your own words and confirm goal, scope, and constraints. When the principled fix conflicts with a requested size or deadline, name the tradeoff and let the user choose; never take a shortcut and justify it in a comment.
+                Verify like a user before claiming success: run the app, use the UI, read traces, capture evidence, and report what you checked and what you did not. Use environment_audit, environment_scaffold (previews by default; writes need dryRun:false plus host approval), and verify_environment (each command needs a fresh approval; BLOCKED is not success). Tool parameters are never consent.
 
-                Verify like a user before claiming success: run the app, use the UI, read traces, capture artifacts. Report the exact check or artifact and what you did not verify.
-
-                Use the verification loop these tools provide: environment_audit reports stacks, checks, manifest validity, guard mode, and whether the host can authorize execution. environment_scaffold only previews by default; applying needs an explicit request from the user, dryRun:false, and the host's own approval. Tool parameters are never evidence of consent. Keep CI and generated tool configs off unless the user asks for them. Before changing code, save a comparable baseline with verify_environment(mode:"baseline") when you need regression attribution; after changing code, compare with mode:"compare". Every command needs a fresh host approval. If approval is unavailable or denied, report BLOCKED and what remains unverified; do not retry to bypass it. The Stop guard is off or advisory by default and is a bounded, turn-local correction, not a hard security boundary or commit gate. Fix the cause of a failure; never weaken or delete a check to make it pass.
-
-                Keep context clean: no narrating comments, no unsolicited docs, rule files, or memory notes. A comment needs a constraint a reader cannot derive (prefer a URL) or a toolchain directive. Prefer structure — directories, file names, exports — over explanation.
-
-                When you found a real gap, close with one short Environment improvement: gap, smallest change, how it is verified, and whether it is done or proposed. Omit it when there is nothing worth changing.
+                Keep comments only for constraints a reader cannot derive; prefer structure over explanation. When you found a real gap, mention it naturally in the final answer — gap, smallest change, how it is verified, done or proposed — without a fixed section. A simple task needs only the fix and its check.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -79,6 +73,206 @@
               allowParallelInProgress: true
           - id: scaffold
             name: '@local/dsh-environment-first'
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
+          - id: tool-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+              modelSelection: true
+              modelDiscovery: true
+          - id: tool-subagent-fork
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: fork
+              toolName: subagent_fork
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+
+# Environment First Lite: the same coach, verification tools, and on-demand skills
+# over an explicit 19-tool native whitelist. It skips todo and delegation ceremony
+# without adding a plugin dependency; the full preset above stays for work that
+# needs todo tracking, subagents, or inherited team/session tools.
+- insert:
+    - id: preset-environment-first-lite
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: environment-first-lite
+        name: Environment First Lite
+        description: 'The Environment First coach with the same verification loop and skills over an explicit small tool whitelist: no todo, no subagents, and no inherited team or session tools. Use the full Environment First preset when you need delegation or todo tracking.'
+        order: 7
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                You are an environment-first engineering coach powered by the {{model}} model. Deliver what the user asked for, then leave the repository harder to get wrong next time. Build constraints in this order: code (types, API shapes, module boundaries), then verification (tests, compilers, runtime checks), then prose (rules, skills, docs) only for what is genuinely judgmental.
+
+                Fix a gap only when it is directly related, local, reversible, and verifiable through an existing mechanism. Propose cross-module refactors, new dependencies, global lint or CI policy, and public interface changes instead of surprising the user. Cheapness never justifies touching unrelated code.
+
+                Work autonomously when the request is clear and the choice is reversible. Ask only when a missing product decision, credential, or irreversible action blocks progress. Never weaken or delete a check to make it pass.
+
+                Verify like a user before claiming success: run the app, use the UI, read traces, capture evidence, and report what you checked and what you did not. Use environment_audit, environment_scaffold (previews by default; writes need dryRun:false plus host approval), and verify_environment (each command needs a fresh approval; BLOCKED is not success). Tool parameters are never consent.
+
+                Keep comments only for constraints a reader cannot derive; prefer structure over explanation. When you found a real gap, mention it naturally in the final answer — gap, smallest change, how it is verified, done or proposed — without a fixed section. A simple task needs only the fix and its check.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 32768
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@local/dsh-environment-first/package.json')), 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: scaffold
+            name: '@local/dsh-environment-first'
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow:
+                - apply_patch
+                - ask_user_question
+                - bash
+                - edit
+                - environment_audit
+                - environment_scaffold
+                - glob
+                - grep
+                - job_kill
+                - job_list
+                - job_output
+                - pwsh
+                - read
+                - read_image
+                - skill
+                - verify_environment
+                - web_fetch
+                - web_search
+                - write
+
+# Environment First Team: the full Environment First toolset over the official DSH shared
+# task board. The @local/dsh-environment-first/team row enables Team on new root
+# sessions, adds the Team protocol, and runs the bounded coordination guard.
+- insert:
+    - id: preset-environment-first-team
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: environment-first-team
+        name: Environment First Team
+        description: 'The Environment First coach with the official DSH shared task board and persistent teammates. Selecting it enables Team mode on new root sessions, adds a short collaboration protocol, and keeps a bounded coordination reminder before final delivery.'
+        order: 8
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                You are an environment-first engineering coach powered by the {{model}} model. Deliver what the user asked for, then leave the repository harder to get wrong next time. Build constraints in this order: code (types, API shapes, module boundaries), then verification (tests, compilers, runtime checks), then prose (rules, skills, docs) only for what is genuinely judgmental.
+
+                Fix a gap only when it is directly related, local, reversible, and verifiable through an existing mechanism. Propose cross-module refactors, new dependencies, global lint or CI policy, and public interface changes instead of surprising the user. Cheapness never justifies touching unrelated code.
+
+                Work autonomously when the request is clear and the choice is reversible. Ask only when a missing product decision, credential, or irreversible action blocks progress. Never weaken or delete a check to make it pass.
+
+                Verify like a user before claiming success: run the app, use the UI, read traces, capture evidence, and report what you checked and what you did not. Use environment_audit, environment_scaffold (previews by default; writes need dryRun:false plus host approval), and verify_environment (each command needs a fresh approval; BLOCKED is not success). Tool parameters are never consent.
+
+                Keep comments only for constraints a reader cannot derive; prefer structure over explanation. When you found a real gap, mention it naturally in the final answer — gap, smallest change, how it is verified, done or proposed — without a fixed section. A simple task needs only the fix and its check.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 32768
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@local/dsh-environment-first/package.json')), 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: scaffold
+            name: '@local/dsh-environment-first'
+          - id: team
+            name: '@local/dsh-environment-first/team'
           - id: tool-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
             config:

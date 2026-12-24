@@ -47,11 +47,17 @@ export function createAgent(id = 'agent-1') {
 export function createHostDouble({
   approval = 'allowed-once',
   approvalAvailable = true,
+  approvalPolicy,
+  approvalOverride,
   shellResult,
 } = {}) {
   const calls = { approval: [], shell: [] }
   let approvalCount = 0
   const approvalService = {
+    config: { policy: approvalPolicy ?? 'ask' },
+    overrideOf() {
+      return approvalOverride
+    },
     async request(request) {
       calls.approval.push(request)
       approvalCount += 1

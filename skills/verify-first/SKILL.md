@@ -21,6 +21,16 @@ Save the screenshot, trace, log, or command output. In your report, name the exa
 
 When you need to know whether a failure predates your change, call `verify_environment` with `mode:"baseline"` before editing and `mode:"compare"` after. Baselines are session-local. A changed check definition, changed dependency/config file, environment drift, timeout, blocked check, or truncated diagnostic set is reported as `unknown`; do not attribute that failure to your change.
 
+## Working in a Team
+
+When several Environment First agents share a workspace through DSH Team:
+
+- The Lead establishes its own baseline before parallel writes, records the check inventory, known existing failures, and environment constraints in the task or a message, and names the relevant check ids (or why no check applies) in each task's acceptance criteria.
+- A teammate verifies the task's named checks with the strongest available evidence, then reports the task id, files changed, checks actually run with PASS/FAIL/SKIPPED/BLOCKED and stable diagnostics, evidence paths, and remaining issues.
+- `complete` is a report, not a pass. When related writes finish, the Lead runs `verify_environment(mode:"compare")` against its own baseline and checks the combined result; member-level PASS does not replace integration verification. If no check applies, say so and cite the strongest observable evidence.
+- One designated environment maintainer (the Lead by default) integrates changes to shared verification configuration: `.dsh/verify.json`, scaffold-generated tool configs, and CI. Other members audit, preview plans, and propose; serialize these changes with official task dependencies and re-confirm the verification basis after any shared config change.
+- Baselines remain per Agent. A shared-workspace edit can invalidate another agent's baseline or PASS; re-confirm or re-baseline instead of reusing it. If the check definition, dependency/config files, environment, or comparison is no longer valid, report `unknown`. Missing or refused approval is `BLOCKED`, never a pass.
+
 ## 4. Make the check reusable
 
 When the same check will be needed again, add it to the repository:

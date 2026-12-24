@@ -8,6 +8,7 @@ import {
 } from './lib/report.js'
 import { runChecks } from './lib/run.js'
 import { applyScaffold, planScaffold } from './lib/scaffold.js'
+import { approvalPolicyFor, approvalService } from './lib/approval.js'
 
 export const name = 'environment-scaffold'
 export const inject = ['tools', 'shell', 'workingDirectory']
@@ -29,19 +30,12 @@ async function workspaceOf(ctx, exec) {
   return ctx.workingDirectory.ensure(exec.agent, exec.signal)
 }
 
-function approvalService(ctx) {
-  try {
-    return ctx.get?.('approval')
-  } catch {
-    return undefined
-  }
-}
-
-function hostCapabilities(ctx) {
+function hostCapabilities(ctx, agent) {
   const approval = approvalService(ctx)
   return {
     approval: approval !== undefined && approval !== null && typeof approval.request === 'function',
     shell: typeof ctx.shell?.resolve === 'function' && typeof ctx.shell?.execute === 'function',
+    policy: approval === undefined || approval === null ? undefined : approvalPolicyFor(ctx, agent),
   }
 }
 
@@ -76,7 +70,13 @@ function formatAudit(root, report, read, capabilities) {
   }
   lines.push('CI workflow: ' + (report.ci ? 'present' : 'none'))
   lines.push('Host execution: shell ' + (capabilities.shell ? 'available' : 'unavailable')
-    + '; approval ' + (capabilities.approval ? 'available (each command still requires a fresh grant)' : 'unavailable (commands will be BLOCKED)'))
+    + '; approval ' + (capabilities.approval
+      ? 'available' + (capabilities.policy === 'never'
+        ? ' (policy: never — every command will be BLOCKED without a prompt)'
+        : capabilities.policy === 'ask'
+          ? ' (policy: ask — each command still requires a fresh grant)'
+          : ' (each command still requires a fresh grant)')
+      : 'unavailable (commands will be BLOCKED)'))
   if (report.suggestions.length > 0) {
     lines.push('Gaps:')
     for (const suggestion of report.suggestions) lines.push('- ' + suggestion)
@@ -149,6 +149,9 @@ async function approveScaffold(ctx, plan, { agent, signal, callId }) {
   }
   if (agent === undefined || agent === null) {
     return { allowed: false, outcome: 'unavailable', reason: 'no owning agent for host approval' }
+  }
+  if (approvalPolicyFor(ctx, agent) === 'never') {
+    return { allowed: false, outcome: 'rejected', reason: 'host approval policy is "never"; no approval prompt was shown; no files were written' }
   }
   const files = plan.create.map(operation => operation.path)
   const createsCi = plan.create.some(operation => operation.kind === 'ci')
@@ -246,13 +249,14 @@ export function apply(ctx) {
     name: 'environment_audit',
     description:
       'Inspect the workspace read-only: stacks, existing checks, manifest schema and validity, guard mode, CI, '
-      + 'and whether this host can authorize command execution. It never writes files or runs checks.',
+      + 'and whether this host can authorize command execution, including its effective approval policy. '
+      + 'It never writes files or runs checks.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: TEXT_OUTPUT,
     async execute(_args, exec) {
       const root = await workspaceOf(ctx, exec)
       return {
-        text: formatAudit(root, detect(root), readManifest(root), hostCapabilities(ctx)),
+        text: formatAudit(root, detect(root), readManifest(root), hostCapabilities(ctx, exec.agent)),
       }
     },
   })
