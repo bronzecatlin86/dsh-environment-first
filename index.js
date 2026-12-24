@@ -9,7 +9,7 @@ import {
 import { runChecks } from './lib/run.js'
 import { applyScaffold, planScaffold } from './lib/scaffold.js'
 import { approvalPolicyFor, approvalService } from './lib/approval.js'
-import { sharedLedgerStore } from './lib/ledger.js'
+import { effectiveScopes, sharedLedgerStore } from './lib/ledger.js'
 import { buildCredentialEvents, currentDefinitionFingerprints, workspaceFingerprint } from './lib/acceptance.js'
 import { resolveRootSessionId } from './lib/root-identity.js'
 
@@ -480,7 +480,7 @@ export function apply(ctx) {
           return { text: 'Verify NOT run: ' + preflightError + '. Zero commands were executed and no host approval was requested.' }
         }
         const trackedIds = requestedTaskIds.filter(id => ledgerRec?.state.tasks[id] !== undefined)
-        const snapshotScopes = [...new Set(trackedIds.flatMap(id => ledgerRec.state.tasks[id].writeScopes ?? []))]
+        const snapshotScopes = [...new Set(trackedIds.flatMap(id => effectiveScopes((() => { try { return ctx.agentTeams?.getTask?.(exec.agent, id) } catch { return undefined } })(), ledgerRec.state.tasks[id])))].filter(Boolean)
         const startSnapshots = new Map(trackedIds.map(id => {
           const entry = ledgerRec.state.tasks[id]
           return [id, { epoch: entry.workEpoch, dispatchKey: activeDispatch?.taskId === id ? activeDispatch.dispatchKey : (ledgerRec.state.dispatches[id]?.dispatchKey) }]

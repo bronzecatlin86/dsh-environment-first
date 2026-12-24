@@ -10,6 +10,8 @@ import { observeOfficialTaskEvent, sharedLedgerStore } from './lib/ledger.js'
 import { checkCompleteGuard, checkWriteGuard, evaluateTaskAcceptance, workspaceFingerprint } from './lib/acceptance.js'
 import { createTeamAcceptanceTool } from './lib/acceptance-tool.js'
 import { createTeamOrchestrateTool } from './lib/orchestrate-tool.js'
+import { extractLatestReportText } from './lib/dispatch.js'
+import { classifyRouteFailure } from './lib/routing.js'
 import { createRoleRegistry } from './lib/roles.js'
 import { rememberRootSession, resolveRootAgent } from './lib/root-identity.js'
 
@@ -75,6 +77,53 @@ export function apply(ctx) {
     if (event.type === 'team/mode' && event.data?.enabled === true) {
       roots.add(session.id)
       rememberRootSession(ctx.agents.get?.(session.id))
+    }
+    // Track route health for model cooldowns from orchestrated worker session outcomes
+    if (event.type === 'assistant/attempt' || event.type === 'turn/end' || event.type === 'assistant/message') {
+      const parentId = session.header?.parentSession
+      if (parentId !== undefined) {
+        const recH = ledgerStore.peek(String(parentId))
+        if (recH && recH.healthy) {
+          const activeLease = Object.values(recH.state.dispatches ?? {}).find(d => d.sessionId === session.id && !['cancelled', 'superseded', 'done'].includes(d.status))
+          if (activeLease?.modelKey) {
+            const raw = JSON.stringify(event.data ?? {})
+            let signal = 'success'
+            if (event.type === 'turn/end') {
+              signal = event.data?.reason?.kind === 'error' ? classifyRouteFailure(String(event.data?.reason?.error?.message ?? raw)) : 'success'
+            } else if (event.type === 'assistant/attempt') {
+              // Only classify if it contains an error finish chunk and not just a successful message
+              if (/\"kind\":\"error\"|"kind":s*"error"/.test(raw) || raw.includes('429') || raw.includes('overloaded') || raw.includes('NO_ADAPTER')) {
+                signal = classifyRouteFailure(raw)
+                if (signal === 'other') signal = undefined
+              } else signal = undefined
+            } else if (event.type === 'assistant/message') {
+              signal = 'success'
+            }
+            if (signal === 'overload') {
+              ledgerStore.commit(String(parentId), undefined, { type: 'route_health', key: activeLease.modelKey, overload: true, baseCooldownMs: 30_000 })
+            } else if (signal === 'success' && (recH.state.routes?.[activeLease.modelKey]?.failures ?? 0) > 0) {
+              ledgerStore.commit(String(parentId), undefined, { type: 'route_health', key: activeLease.modelKey, reset: true })
+            }
+          }
+        }
+      }
+    }
+    if (event.type === 'tool/call' && event.data?.name === 'send_message') {
+      const parentId = session.header?.parentSession
+      if (parentId !== undefined) {
+        const rootSessionId = String(resolveRootAgent(ctx, ctx.agents.get(session.id) ?? { session, id: session.id })?.session?.id ?? parentId)
+        const recR = ledgerStore.peek(rootSessionId) ?? ledgerStore.peek(String(parentId))
+        if (recR && recR.healthy) {
+          const rawArgs = event.data?.arguments
+          let msgText = ''
+          try { const p = typeof rawArgs === 'string' ? JSON.parse(rawArgs) : rawArgs; msgText = typeof p?.message === 'string' ? p.message : '' } catch {}
+          const ownerRootId = String(recR.state.rootSessionId)
+          const memberTaskId = Object.keys(recR.state.dispatches ?? {}).find(tid => recR.state.dispatches[tid]?.sessionId === session.id && !['cancelled', 'superseded'].includes(recR.state.dispatches[tid]?.status))
+          if (msgText && memberTaskId !== undefined && recR.state.tasks[memberTaskId]) {
+            ledgerStore.commitBatch(ownerRootId, recR.rootPath, [{ type: 'last_summary', taskId: memberTaskId, text: msgText.slice(0, 2500), source: 'send_message' }, { type: 'last_summary_meta', taskId: memberTaskId, summaryEpoch: recR.state.tasks[memberTaskId].workEpoch }])
+          }
+        }
+      }
     }
     if (!roots.has(session.id)) return
     if (event.type === 'team/task') {

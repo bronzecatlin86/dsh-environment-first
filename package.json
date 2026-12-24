@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-environment-first",
-  "version": "3.1.0-beta.3",
+  "version": "3.1.0-beta.4",
   "private": true,
   "description": "Environment First coding presets plus a Team variant on the official DSH shared task board with persistent acceptance credentials, machine/manual verification gates, and environment maintainer guards. Zero third-party dependencies.",
   "type": "module",
@@ -14,10 +14,12 @@
   ],
   "scripts": {
     "test": "node --test",
-    "check": "node --check index.js && node --check team.js && node --check lib/root-identity.js && node --check lib/team.js && node --check lib/ledger.js && node --check lib/acceptance.js && node --check lib/acceptance-tool.js && node --check lib/approval.js && node --check lib/detect.js && node --check lib/guard.js && node --check lib/manifest.js && node --check lib/report.js && node --check lib/run.js && node --check lib/scaffold.js && npm run check:imports --silent && node --test",
+    "check": "node --check index.js && node --check team.js && node --check lib/root-identity.js && node --check lib/team.js && node --check lib/routing.js && node --check lib/orchestrate-tool.js && node --check lib/orchestrator.js && node --check lib/roles.js && node --check lib/dispatch.js && node --check lib/ledger.js && node --check lib/acceptance.js && node --check lib/acceptance-tool.js && node --check lib/approval.js && node --check lib/detect.js && node --check lib/guard.js && node --check lib/manifest.js && node --check lib/report.js && node --check lib/run.js && node --check lib/scaffold.js && npm run check:imports --silent && node --test",
     "test:host": "node tests/host-smoke.mjs",
-    "check:imports": "node -e \"Promise.all(['./index.js','./team.js','./lib/orchestrate-tool.js','./lib/orchestrator.js','./lib/dispatch.js','./lib/roles.js','./lib/ledger.js','./lib/acceptance.js','./lib/acceptance-tool.js','./lib/root-identity.js'].map(p => import(p))).then(() => console.log('imports ok'))\"",
-    "test:m2-host": "node tests/orchestration-host.mjs"
+    "check:imports": "node -e \"Promise.all(['./index.js','./team.js','./lib/orchestrate-tool.js','./lib/orchestrator.js','./lib/routing.js','./lib/dispatch.js','./lib/roles.js','./lib/ledger.js','./lib/acceptance.js','./lib/acceptance-tool.js','./lib/root-identity.js'].map(p => import(p))).then(() => console.log('imports ok'))\"",
+    "test:m2-host": "node tests/orchestration-host.mjs && node tests/routing-host.mjs",
+    "smoke:llm": "node tests/llm-smoke.mjs",
+    "test:routing-host": "node tests/routing-host.mjs"
   },
   "exports": {
     ".": "./index.js",

@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [3.1.0-beta.4] - 2026-12-25
+
+### Added
+
+- M2.5a 最小异构模型路由（开发中）：`team_orchestrate(advance)` 新增可选 `modelPool`（持久化到根账本）与 `cooldownBaseMs` 参数。按角色能力亲和度（builder 偏好 `coding`、scout 偏好 `fast`、critic 偏好 `review/reasoning`）与 `costTier` 选择模型作为子代理 `agentOptions` 传入。429/5xx/overloaded 错误触发指数退避冷却（默认 30s 起、封顶 8 倍）与半开探测恢复；`ETIMEDOUT`/普通超时只记录 `lastTimeoutAt` 不冷却线路。冷却健康状态持久化到账本重启不丢；模型池为空或省略时保持原有单模型行为。已补充路由单测（4 项）与真实隔离 Host 429 故障转移测试（`test:routing-host`，验证 `p-fail` 返回 429 冷却后下一任务自动切到 `p-ok`）；`npm run check` 131 项、`test:host`、`test:m2-host` 全部通过，并在真实模型 `example-provider/example-model` 下用 `modelPool` 跑通完整闭环（模型池持久化成功、首轮 `workEpoch=1` 凭证精确落账、任务全部完成）。
+### Changed
+
+- M2.1 协议收口：`team_acceptance(plan)` 支持按任务指定 `role`（builder/scout/critic）并持久化，`team_orchestrate(advance)` 在混合 DAG 中自动按任务角色派生，无需 Lead 分批调用；交接摘要改为结构化解析 `send_message` 参数与 `assistant/message` 文本块（成员向 Lead 汇报时即时记录 `lastSummary`，任务完成时兜底捕获），下游自动接力；统一 `effectiveScopes` 与 `isExternalOwnerChange`（编排器自身的派单分配不再误触发 workEpoch 递增），写守卫/重叠检测/验证快照统一采用官方板实时 `writeScopes`。
+
+### Verification
+
+- 新增 `tests/m2-1-hardening.test.js`（127 项单测通过）；新增 `tests/llm-smoke.mjs`（`npm run smoke:llm`，使用真实模型 `example-provider/example-model` 在隔离 Host 与独立临时工作区闭环验证：基线 → 建 scout+builder DAG → 纳管指定 role → 自动派 scout → scout 汇报 → Lead manual 验收 → 派 builder（携带上游摘要与 dispatchKey）→ builder 真实 verify PASS 并 complete → Lead compare 集成验证）。连续 5 次真实模型运行全部一次通过（零人工纠偏），且修复后首轮派单 `workEpoch` 稳定为 1。
+
 ## [3.1.0-beta.3] - 2026-12-25
 
 ### Added
