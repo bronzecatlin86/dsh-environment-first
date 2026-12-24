@@ -6,7 +6,7 @@ import {
   shouldAutoEnableTeam,
   TEAM_PROTOCOL,
 } from './lib/team.js'
-import { observeOfficialTaskEvent, sharedLedgerStore } from './lib/ledger.js'
+import { effectiveScopes, observeOfficialTaskEvent, sharedLedgerStore } from './lib/ledger.js'
 import { checkCompleteGuard, checkWriteGuard, evaluateTaskAcceptance, workspaceFingerprint } from './lib/acceptance.js'
 import { createTeamAcceptanceTool } from './lib/acceptance-tool.js'
 import { createTeamOrchestrateTool } from './lib/orchestrate-tool.js'
@@ -72,11 +72,40 @@ export function apply(ctx) {
     await ctx.agentTeams.setEnabled(agent, true, signal)
   }
 
+  async function captureAssistantSummary(session, parentId) {
+    try {
+      const rootId = String(parentId)
+      const rec = ledgerStore.peek(rootId)
+      if (!rec || !rec.healthy) return
+      const dispatch = Object.values(rec.state.dispatches ?? {}).find(d => d.sessionId === session.id && !['cancelled', 'superseded', 'done'].includes(d.status))
+      if (!dispatch) return
+      const entry = rec.state.tasks?.[dispatch.taskId]
+      if (entry === undefined) return
+      if (typeof entry.lastSummaryAt === 'number' && entry.lastSummaryAt >= (dispatch.startedAt ?? 0)) return
+      let events
+      try { events = await session.readEvents?.(0) ?? [] } catch { return }
+      const found = extractLatestReportText(events, { afterTime: dispatch.startedAt })
+      if (!found) return
+      const latest = ledgerStore.peek(rootId)
+      if (!latest || !latest.healthy) return
+      const cur = latest.state.dispatches?.[dispatch.taskId]
+      if (!cur || cur.sessionId !== session.id || ['cancelled', 'superseded', 'done'].includes(cur.status)) return
+      if (typeof entry.lastSummaryAt === 'number' && entry.lastSummaryAt >= (dispatch.startedAt ?? 0)) return
+      ledgerStore.commitBatch(rootId, latest.rootPath, [
+        { type: 'last_summary', taskId: dispatch.taskId, text: found.text.slice(0, 2500), source: found.source },
+        { type: 'last_summary_meta', taskId: dispatch.taskId, summaryEpoch: entry.workEpoch },
+      ])
+    } catch {}
+  }
+
   function recordEvent(session, event) {
     if (session === undefined || session === null) return
     if (event.type === 'team/mode' && event.data?.enabled === true) {
       roots.add(session.id)
       rememberRootSession(ctx.agents.get?.(session.id))
+    }
+    if (event.type === 'turn/end' && session.header?.parentSession !== undefined) {
+      void captureAssistantSummary(session, session.header.parentSession)
     }
     // Track route health for model cooldowns from orchestrated worker session outcomes
     if (event.type === 'assistant/attempt' || event.type === 'turn/end' || event.type === 'assistant/message') {
@@ -100,7 +129,7 @@ export function apply(ctx) {
               signal = 'success'
             }
             if (signal === 'overload') {
-              ledgerStore.commit(String(parentId), undefined, { type: 'route_health', key: activeLease.modelKey, overload: true, baseCooldownMs: 30_000 })
+              ledgerStore.commit(String(parentId), undefined, { type: 'route_health', key: activeLease.modelKey, overload: true, baseCooldownMs: activeLease.cooldownBaseMs ?? 30_000 })
             } else if (signal === 'success' && (recH.state.routes?.[activeLease.modelKey]?.failures ?? 0) > 0) {
               ledgerStore.commit(String(parentId), undefined, { type: 'route_health', key: activeLease.modelKey, reset: true })
             }
@@ -241,9 +270,11 @@ export function apply(ctx) {
           const rec = ledgerStore.ensure(rootSessionId, root)
           const boardTaskId = args?.task_id
           const hasAnyManaged = Object.keys(rec.state.tasks).length > 0 || rec.existsOnDisk
+          let liveBoardTask
+          try { liveBoardTask = ctx.agentTeams.getTask(rootAgent, boardTaskId) } catch {}
           // Sync latest board state into a throwaway evaluation view for this specific task (no disk writes in guard).
           try {
-            const board = ctx.agentTeams.getTask(rootAgent, boardTaskId)
+            const board = liveBoardTask
             const entry = rec.state.tasks[boardTaskId]
             if (entry !== undefined && board !== undefined) {
               if ((entry.seenStatus === 'completed' && board.status !== 'completed') || ((entry.seenHasOwner !== (board.ownerId !== undefined)) || (entry.seenHasOwner && entry.seenOwnerId !== board.ownerId))) {
@@ -251,12 +282,12 @@ export function apply(ctx) {
                 const adjusted = structuredClone(rec.state)
                 adjusted.tasks[boardTaskId].workEpoch += 1
                 adjusted.tasks[boardTaskId].epochStartedSeq = Number.MAX_SAFE_INTEGER
-                return checkCompleteGuard({ rec: { ...rec, state: adjusted }, root, args, getWorkspace: scopes => workspaceFingerprint(root, scopes) })
+                return checkCompleteGuard({ rec: { ...rec, state: adjusted }, root, args, getWorkspace: scopes => workspaceFingerprint(root, scopes), taskScopes: effectiveScopes(board, entry) })
               }
             }
           } catch {}
           if (!rec.healthy && !hasAnyManaged) return undefined
-          return checkCompleteGuard({ rec, root, args, getWorkspace: scopes => workspaceFingerprint(root, scopes) })
+          return checkCompleteGuard({ rec, root, args, getWorkspace: scopes => workspaceFingerprint(root, scopes), taskScopes: liveBoardTask ? effectiveScopes(liveBoardTask, rec.state.tasks[boardTaskId]) : undefined })
         }
 
         // Write guard: maintainer and ledger-forgery protections apply even before first enrollment.
@@ -282,6 +313,7 @@ export function apply(ctx) {
   if (typeof ctx.tools?.register === 'function') {
     ctx.tools.register(createTeamAcceptanceTool({ ctx, ledgerStore, enabled }))
     orchToolRef = createTeamOrchestrateTool({ ctx, ledgerStore, roles, enabled })
+    if (typeof ctx.effect === 'function') ctx.effect(() => () => { orchToolRef?.autoController?.dispose?.() })
     ctx.tools.register(orchToolRef)
   }
 

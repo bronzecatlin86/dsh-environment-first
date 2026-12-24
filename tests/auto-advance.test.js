@@ -29,3 +29,19 @@ test('M2.5b auto-advance: disabled by default, debounces triggers, and pauses on
   assert.equal(notes.length, 1)
   assert.equal(notes[0].reason, 'manual-acceptance-required')
 })
+
+test('M2.5b auto-advance dispose clears pending timers and suppresses callbacks', async () => {
+  let advances = 0
+  const ctrl = createAutoAdvanceController({
+    debounceMs: 10,
+    onAdvance: async () => { advances++; return null },
+    notifyLead: async () => {},
+    logger: { warn() {} },
+  })
+  ctrl.setEnabled('r-dispose', true, { wallClockMs: 60_000, maxAttempts: 2 })
+  ctrl.trigger('r-dispose')
+  ctrl.dispose()
+  await new Promise(r => setTimeout(r, 30))
+  assert.equal(advances, 0)
+  assert.equal(ctrl.getStatus('r-dispose').enabled, false)
+})

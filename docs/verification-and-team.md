@@ -124,6 +124,7 @@
 | `status` | 报告任务、凭证与租约派单状态 |
 | `retry` | 撤销旧租约、中断旧成员、推进 `workEpoch`，用全新会话重新派单；若无法确认旧成员已停止则标记 `reconciliation_required`，防止并发接管同一写域 |
 | `cancel` | 撤销租约并中断当前成员回合 |
+| `set_auto` | 可选后台自动推进（默认关闭）：`enabled:true` 按去抖后的 `advance` 推进 ready 且已纳管的任务；遇 manual 任务、达到 maxAttempts、墙钟预算耗尽或 delivery_unknown/reconciliation_required 时立即关闭并只通知 Lead 一次。**开关状态只保存在当前 Host 进程，重启后自动关闭，需要重新调用 `set_auto`。** |
 
 三种角色：
 

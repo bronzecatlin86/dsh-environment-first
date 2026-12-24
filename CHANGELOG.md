@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [3.1.0-beta.6] - 2026-12-25
+
+### Fixed
+
+- beta.5 缺陷收口：auto-advance 增加 `dispose()` 并在插件卸载时清理 timer/状态；后台自动推进在派发前跳过 ready 的 manual 任务并交给 Lead（不再刚派单即 `manual-acceptance-required` 停机）；`turn/end` 时通过 `extractLatestReportText` 补录 assistant 最终文本摘要；`cooldownBaseMs` 随派单租约持久化并在 route_health 重载事件中生效；复用成员不再消耗 route cursor/half-open，派单失败不残留 `halfOpenStart`；完成守卫与人工签署统一使用官方板 live `effectiveScopes`；M3 复发统计仅使用有效任务引用并在创建提案前按 subject 去重；npm 包加入 `docs/` 与 `CONTRIBUTING.md`。
+
+### Verification
+
+- `npm run check`：135 项测试全部通过；`npm run test:host` 与 `npm run test:m2-host`（orchestration + routing Host）通过；`npm pack --dry-run` 39 个文件，包含 `docs/` 与 `CONTRIBUTING.md`。
+- 顾问已确认 beta.5 缺陷清单：8 项成立并已修复，auto-advance 配置不持久化保留为设计选择并在文档明确。
+- 未验证：后台 `set_auto` 真实 LLM 多轮长跑、三臂 A/B 评测、真实 Web UI 审批与 GUI；正式版门禁仍未满足。
+
 ## [3.1.0-beta.5] - 2026-12-25
 
 ### Added

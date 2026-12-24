@@ -546,13 +546,20 @@ export function apply(ctx) {
           }
           if (leaseStillValid && ledgerRec.healthy) {
             try {
-              const recEvents = buildRecurrenceEvents(outcome, trackedIds)
+              const recEvents = buildRecurrenceEvents(outcome, validTaskRefs.map(ref => ref.taskId))
               if (recEvents.length > 0) ledgerStore.commitBatch(rootSessionId, root, recEvents)
+              const boardTasks = (() => { try { return ctx.agentTeams?.listTasks?.(exec.agent) ?? [] } catch { return [] } })()
               for (const prop of findRecurrenceProposals(ledgerStore.ensure(rootSessionId, root).state)) {
                 if (typeof ctx.agentTeams?.createTask !== 'function') continue
+                const subject = '[EFT 环境固化提案] ' + prop.checkId + ' 复发诊断加固 (' + String(prop.diagnosticId).slice(-6) + ')'
+                const existing = boardTasks.find(t => t.subject === subject)
+                if (existing !== undefined) {
+                  ledgerStore.commit(rootSessionId, root, { type: 'recurrence_proposed', key: prop.key, proposalTaskId: existing.id })
+                  continue
+                }
                 try {
                   const created = await ctx.agentTeams.createTask(exec.agent, {
-                    subject: '[EFT 环境固化提案] ' + prop.checkId + ' 复发诊断加固 (' + String(prop.diagnosticId).slice(-6) + ')',
+                    subject,
                     description: '同一稳定诊断在 ' + prop.taskIds.length + ' 个独立任务 (' + prop.taskIds.join(', ') + ') 中复发。\n检查项: ' + prop.checkId + '\n诊断: ' + prop.message + '\n\n请 environment maintainer 使用 harden-environment 技能评估是否固化为测试/lint/schema 门禁（仅评估，不要自动改 CI）。',
                     writeScopes: ['.dsh', 'test'],
                   })

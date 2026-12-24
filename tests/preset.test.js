@@ -140,3 +140,9 @@ test('read-only role presets keep a narrow native allowlist and a messaging chan
   }
 })
 
+test('published package files include every documentation path referenced by README', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  for (const required of ['README.md', 'README.en.md', 'LICENSE', 'CONTRIBUTING.md', 'docs']) {
+    assert.equal(pkg.files.includes(required), true, 'package.json files must include ' + required)
+  }
+})
