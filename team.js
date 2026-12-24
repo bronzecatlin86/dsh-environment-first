@@ -202,7 +202,14 @@ export function apply(ctx) {
     turns.delete(agent.session.id)
   })
 
-  ctx.on('session/event', recordEvent, { global: true })
+  let orchToolRef
+  ctx.on('session/event', (session, event) => {
+    recordEvent(session, event)
+    if (event.type === 'turn/end' || (event.type === 'team/task' && event.data?.task?.status === 'completed')) {
+      const rootSessionId = session.header?.parentSession ? String(session.header.parentSession) : String(session.id)
+      orchToolRef?.triggerAutoForRoot?.(rootSessionId)
+    }
+  }, { global: true })
 
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
     try {
@@ -274,7 +281,8 @@ export function apply(ctx) {
 
   if (typeof ctx.tools?.register === 'function') {
     ctx.tools.register(createTeamAcceptanceTool({ ctx, ledgerStore, enabled }))
-    ctx.tools.register(createTeamOrchestrateTool({ ctx, ledgerStore, roles, enabled }))
+    orchToolRef = createTeamOrchestrateTool({ ctx, ledgerStore, roles, enabled })
+    ctx.tools.register(orchToolRef)
   }
 
   ctx.systemPrompt.section({

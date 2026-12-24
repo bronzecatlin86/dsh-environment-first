@@ -2,7 +2,178 @@
 
 本文件记录 Environment First bundle 的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循语义化版本。
 
-## [Unreleased]
+## [3.1.0-beta.5] - 2026-12-25
+
+### Added
+
+- M2.5b 可选后台自动推进（默认关闭）：`team_orchestrate(action:"set_auto", enabled:true, wallClockMs?, maxAttempts?)` 开启后台去抖自动推进（400ms 合并多次成员回合/任务事件）。后台推进**只派 `pending` 且 `ready` 的已纳管任务**，绝不重派 `in_progress` 任务，也不自动建任务；遇以下停机条件立即停止并仅向 Lead 发送一次 steer 通知：`manual-acceptance-required`（有 manual 判据待 Lead 签署）、`max-attempts-reached`（默认单任务 2 次）、`budget-exhausted`（默认 30 分钟墙钟预算）、`delivery-reconciliation-needed`。`set_auto(enabled:false)` 或 `cancel` 可随时停止。
+- M3 自我演进复发自动提案：`lib/recurrence.js` 从真实 `verify_environment` FAIL 结果中提取稳定 `checkId + diagnosticId`（排除超时、BLOCKED、SKIPPED；compare 模式仅统计可比的新增诊断 `new`，排除基线既有问题）按**独立任务数**累计（同一任务重试只算一次）。当同一诊断在 ≥2 个不同任务中出现且尚未提案时，自动在官方板 `createTask` 一张去重的“环境固化提案”任务并持久化标记（绝不自动改 CI，交由 maintainer 用 `harden-environment` 技能评审落地）。
+
+### Verification
+
+- `npm run check`：133 项测试全部通过（新增后台推进去抖/停机/单次通知单测与跨任务复发去重提案单测）。
+- `npm run test:host`（M1 跨进程回归）与 `npm run test:m2-host`（角色隔离、四崩溃点恢复、429 模型冷却故障转移）全部通过。
+- 三臂真实 LLM A/B 评测与真实 GUI 验收本轮未执行，仍为已知验证缺口。
+
+
+## [3.1.0-beta.4] - 2026-12-25
+
+### Added
+
+- M2.5a 最小异构模型路由（开发中）：`team_orchestrate(advance)` 新增可选 `modelPool`（持久化到根账本）与 `cooldownBaseMs` 参数。按角色能力亲和度（builder 偏好 `coding`、scout 偏好 `fast`、critic 偏好 `review/reasoning`）与 `costTier` 选择模型作为子代理 `agentOptions` 传入。429/5xx/overloaded 错误触发指数退避冷却（默认 30s 起、封顶 8 倍）与半开探测恢复；`ETIMEDOUT`/普通超时只记录 `lastTimeoutAt` 不冷却线路。冷却健康状态持久化到账本重启不丢；模型池为空或省略时保持原有单模型行为。已补充路由单测（4 项）与真实隔离 Host 429 故障转移测试（`test:routing-host`，验证 `p-fail` 返回 429 冷却后下一任务自动切到 `p-ok`）；`npm run check` 131 项、`test:host`、`test:m2-host` 全部通过，并在真实模型 `example-provider/example-model` 下用 `modelPool` 跑通完整闭环（模型池持久化成功、首轮 `workEpoch=1` 凭证精确落账、任务全部完成）。
+### Changed
+
+- M2.1 协议收口：`team_acceptance(plan)` 支持按任务指定 `role`（builder/scout/critic）并持久化，`team_orchestrate(advance)` 在混合 DAG 中自动按任务角色派生，无需 Lead 分批调用；交接摘要改为结构化解析 `send_message` 参数与 `assistant/message` 文本块（成员向 Lead 汇报时即时记录 `lastSummary`，任务完成时兜底捕获），下游自动接力；统一 `effectiveScopes` 与 `isExternalOwnerChange`（编排器自身的派单分配不再误触发 workEpoch 递增），写守卫/重叠检测/验证快照统一采用官方板实时 `writeScopes`。
+
+### Verification
+
+- 新增 `tests/m2-1-hardening.test.js`（127 项单测通过）；新增 `tests/llm-smoke.mjs`（`npm run smoke:llm`，使用真实模型 `example-provider/example-model` 在隔离 Host 与独立临时工作区闭环验证：基线 → 建 scout+builder DAG → 纳管指定 role → 自动派 scout → scout 汇报 → Lead manual 验收 → 派 builder（携带上游摘要与 dispatchKey）→ builder 真实 verify PASS 并 complete → Lead compare 集成验证）。连续 5 次真实模型运行全部一次通过（零人工纠偏），且修复后首轮派单 `workEpoch` 稳定为 1。
+
+## [3.1.0-beta.3] - 2026-12-25
+
+### Added
+
+- M2 非阻塞编排（开发中，`Unreleased`）：新增 `team_orchestrate` 工具（`advance` / `status` / `retry` / `cancel`）。`advance` 只推进已通过 `team_acceptance(plan)` 纳管的任务并立即返回（绝不长阻塞 Lead 模型循环），未纳管任务列入 skipped 并提示先登记。派生使用 `ctx.subagents.startActivation`（`delivery:'caller'` 不向 Lead 模型发唤醒通知），遵循 `reassign` → 持久化 `dispatch_intent` → 投递 → `dispatch_ack` 顺序并带唯一 `dispatchKey`。跨进程重启对账发现上一进程的休眠成员不可用时，作废旧 lease 并开启新 workEpoch 派生新成员会话，绝不向失效句柄盲投。`retry` 先撤销旧 lease、中断旧成员并推进 epoch 后，**使用全新成员会话派单**以隔离旧上下文副作用；无法确认旧成员停止时标记 `reconciliation_required` 防止同一写域并发接管。
+- 角色隔离与显式凭证（M2）：新增只读预设 `environment-first-scout` 与 `environment-first-critic`（原生 `tool-registry-native` `allow` 仅开放 `read/glob/grep/read_image/environment_audit/send_message/list_agents`，并挂载官方 `tool-subagent-control` 让只读成员能通过 `send_message` 向 Lead 汇报；只读成员不直接完成官方任务，由 Lead 验收后完成），并在全局 `tools.guard` 中叠加按角色 `sessionId` 的运行时白名单拦截（角色映射落盘持久化，跨 Host 冷恢复后仍有效）。`verify_environment` 新增 `taskIds`（Lead 批量合并验证）与 `dispatchKey`（编排成员必填）参数：成员验证必须同时匹配宿主 `sessionId`、活跃租约、`attempt` 与 `workEpoch`；缺失/过期租约（含验证中途被 retry/cancel 撤销）一律拒绝执行或拒绝入账，且不污染共享凭证池。写守卫增加执行租约校验：租约被取消的持有者或与他人重叠租约冲突的写入被拒绝。
+- M2 收口修复：`planAdvance` 使用规范化前缀匹配检测 `src` 与 `src/a.js` 这类写域重叠；`team_orchestrate` 死成员恢复改为对未确认 `intent` 撤销旧 lease、推进 `workEpoch` 并派生新成员接管（旧 key 失效）；补 `startActivation` 后崩溃 failpoint；工作区根目录统一优先读取 `ctx.workingDirectory.get(session)`；工具描述明确 `role` 作用于本次 advance 选中的所有任务。
+- 上游摘要接力与失败上下文自动注入：任务完成时捕获执行报告摘要（`lastSummary`），下游 `advance` 派单自动拼接 `blockedBy` 已完成上游任务的摘要（单条 ≤4000 字符、总预算 ≤16000 字符）并标明 epoch/时间与“仅为交接摘要非凭证”声明；同时附带最近两次 `priorAttempts` 失败上下文。
+- 只读角色汇报通道：scout/critic 预设挂载官方 `tool-subagent-control` 并开放 `send_message`、`list_agents`，但角色 guard 限制只读成员**只能向 Lead 发消息**（禁止 peer 私聊），派单指令明确要求只读角色向 Lead 汇报、由 Lead 验收完成官方任务。
+
+### Fixed
+
+- 写域重叠检查升级为规范化路径前缀匹配（如 `src` 与 `src/a.js` 视为重叠），防止并发 builder 交叉写同一目录。
+- 工作区根路径解析统一优先读取 `ctx.workingDirectory.get(session)`；`ledgerStore.ensure` 增加 `loadedFromDisk` 修复先无路径初始化后带路径不加载磁盘的问题。
+
+### Verification
+
+- `npm run check`：124 项测试全部通过（含新增上游接力预算/内容测试、只读角色 Lead-only 通信限制测试、写域规范化重叠测试），模块导入完整性检查通过。
+- `npm run test:host`（M1 跨进程重启与坏账本 fail-closed）与 `npm run test:m2-host`（角色首次请求工具列表与 bash 强执拦截、冷恢复后只读保持、四崩溃点 `after_start`/`after_reassign`/`after_intent`/`after_send` 跨进程恢复、旧/缺失 `dispatchKey` 零审批拒绝与正确凭证签发、验证中途撤销租约零入账）均在真实 DSH `0.4.0-alpha.1` 隔离 Host（仅官方 `dsh-base` + EFT，零第三方插件）通过。
+
+## [3.1.0-beta.2] - 2026-12-25
+
+### Added
+
+- Team 可信验收账本（M1）：新增 `lib/ledger.js`、`lib/acceptance.js`、`lib/acceptance-tool.js` 与 `team_acceptance` 工具（plan/verify/retry/status/set_maintainer），在官方 Team 板之外只持久化判据、`workEpoch` 与验证凭证，不存第二套任务状态。机器凭证只能由 `verify_environment(taskId)` 的真实 `PASS` 或可比 `no-new-regression` 结果写入；人工验收凭证仅 Lead 可签；全部绑定检查定义指纹与工作区全文件流式哈希快照。
+- 硬门禁与边界守卫：`tools.guard` 同步拦截无有效凭证的 `team_task_update(action:"complete")`、非 `in_progress` 任务写域外写入、非维护者写 `.dsh/verify.json` 或应用 `environment_scaffold`、以及文件工具直接写入 `.dsh/team-ledger`；`agent/turn-stopping` 协调提醒补充纳管任务完成但凭证已过期的检查。
+
+### Fixed
+
+- M1 硬化收口（依据交叉评审逐条修复）：凭证精确绑定当前检查定义指纹（`definitionFingerprint`），同槽位后续 FAIL 撤销旧 PASS；验证结果按开始序号 `capturedSeq` 排序，早启动晚完成的旧 PASS 不会覆盖新启动验证的 FAIL；验证开始/结束双重核对 `workEpoch` 与官方任务 `owner/status/writeScopes/subject/description` 及检查定义，中途变更一律拒发凭证。
+- 账本升级与崩溃恢复：旧版 `.json` 账本自动迁移纳管判据并开启新 `workEpoch`（不复用旧凭证）后归档为 `.json.migrated.bak`；append-only JSONL 重放对进程崩溃产生的末尾残缺行做备份（`.partial-tail.bak`）并物理截断自愈，首行或中间行损坏一律 fail-closed；事件带 `eventId` 幂等去重。
+- 失败关闭（fail-closed）：账本损坏、追加写盘失败或 guard 内部异常时，纳管任务 `complete` 拒绝放行而非退化回“未纳管”；快照使用无时间戳缓存的全文件流式哈希（>1MB 文件不再跳过，`capped` 超限时拒签）。
+- `cordis.patch.yml` 启用官方 `agent-preset-registry`（仅 `disabled: false`，不改 `default` 配置，避免覆盖 profile 默认预设），确保最小非 web profile 下预设可激活。
+
+### Verification
+
+- 新增 `tests/ledger-boundaries.test.js`（旧格式迁移、崩溃残尾自愈、跨进程并发追加、乱序完成不覆盖、验证期间 revision/内容变更拒发凭证），全量 `npm run check` 117 项测试通过。
+- 新增可重复的真实 Host 测试入口 `npm run test:host`（`tests/host-smoke.mjs`，在临时目录创建隔离 `DSH_HOME`，仅加载官方 `dsh-base` + EFT，零第三方插件）：跨三个独立 Host 进程验证①自动开启 Team、无凭证 complete 被拒、真实 `verify_environment` PASS 后 complete 放行；②`ctx.agents.resume` 重启同一根会话后任务板与有效机器凭证恢复、未签 manual 任务继续被拒；③账本首行损坏后新 Host 中 `team_acceptance` 拒绝写入并 fail-closed。
+
+## [3.1.0-beta.1] - 2026-12-25
+
+### Added
+
+- 新增 `environment-first-team` 预设（界面名称 **Environment First Team**）：完整 Environment First 工具集接入官方 DSH Agent Teams 共享任务板与常驻子代理。预设行 `@local/dsh-environment-first/team`（`team.js`）在无保存选择的新建根会话首次请求前自动开启 Team（写 `team/mode`），注册 `team:environment-first` 协议段，并在 Lead 收尾时给出每轮一次的协调提醒；提醒只读官方任务板与成员状态，不运行命令、不请求批准，不新增并行任务板，也不提供自动唤醒桥或 `team_dispatch`／`team_wait` 工具。
+- `package.json` 增加 `./team` 导出、`team.js` 打包项与语法检查；新增 `tests/team.test.js` 覆盖自动开启、协议段与协调提醒；`tests/preset.test.js` 更新为三个预设共享同一份 Persona 并检查 Team 预设结构。
+- 团队验证闭环（P0）：`TEAM_PROTOCOL` 与 `verify-first` 技能新增团队工作流——Lead 并行写入前建立自己的基线并共享检查项／已知失败／环境约束，任务验收标准点名检查项，成员报告实际检查与 `PASS`／`FAIL`／`SKIPPED`／`BLOCKED`、稳定诊断和证据，相关写入结束后 Lead 用自己的基线做 `compare` 集成验证；`unknown` 与 `BLOCKED` 仍按原语义披露。对应测试覆盖协议与技能文本。
+- 团队环境维护与复发强化（P1/P2）：Team 协议指定可轮换的环境维护者（默认 Lead）统一整合共享验证配置，其他成员只做 audit／预览／建议，并用官方任务依赖串行化环境变更；清单变化后重建验证依据。`harden-environment` 增加 Team 分支：同一稳定诊断跨任务／成员重复出现时评估固化为共享测试、lint、schema 或 CI 检查；一次性错误、审批拒绝、`BLOCKED`、超时与环境漂移不生成规则。相关协议与技能文本测试已覆盖。
+- 文档：README 与使用说明补充 Team 预设的机制、用法和边界；在 DSH `0.4.0-alpha.1` 真实隔离 Host 中确认三预设均注册、Team 自动开启写入 `team/mode`，首次请求同时带官方 Team 工具与 Environment First 工具，并跑通“建任务 → 协调提醒一次 → 子成员 claim → Lead send_message → 成员 complete → Lead 读回”的真实协作闭环；提醒也能发现本轮完成任务新解除阻塞的下游任务。
+
+### Changed
+
+- 减负：常驻 Persona 由约 475 词精简到约 240 词，只保留工程判断原则、自主执行边界与验证真实性；移除“大任务先复述并确认”的强制要求，收尾不再要求固定的“环境改进”小节，工具调用细节与基线流程继续由工具描述和按需技能承担。
+- 宿主 approval 策略为 `never` 时，`verify_environment`、`environment_scaffold` 与 Stop guard 在执行前读取 `overrideOf`／`config.policy`（并兼容 `effectivePolicy`），直接返回 `BLOCKED`／拒绝且不发送注定被拒绝的批准请求（结果带 `approvalRequested:false`，与会话覆盖后的实际拒绝区分）；`environment_audit` 报告当前有效策略。
+- Stop guard 的 `advisory` 只对显式 `FAIL` 提醒；`BLOCKED`（权限不足、缺依赖、取消）不再触发纠正提醒。
+- 新增 `environment-first-lite` 预设（界面名称 Environment First Lite）：与完整版共享同一份 Persona、三个环境工具与两个按需技能，用第一方 `@deepseek-ai/dsh-tool-registry-native` 的 `allow` 固定为 19 个工具；不含待办、子代理、子代理控制及继承的团队／会话工具，不引入任何第三方插件依赖。完整版保留。
+
+## [3.0.0-beta.1] - 2026-12-25
+
+### Added
+
+- 迁移到 DSH `0.4.0-alpha.1`：更新预设对宿主工具注册、`ctx.tools.execute`、`ctx.approval.request()`、`ctx.shell`、`ctx.workingDirectory`、`agent/turn-stopping` 与 `agent.steer` 的兼容验证；在真实隔离 Host 中确认 `environment-first` 预设注册、三个插件工具与内置工具注册、逐条 approval、baseline／compare 和 Stop advisory／enforce 路径可用。
+- 新增 DSH 0.4 非本地执行主机下 Stop 提醒跳过本地清单读取的回归测试与边界说明。
+
+### Changed
+
+- **宿主兼容性（破坏性）**：`engines.dsh` 由 `^0.3.0-rc.2` 改为 `^0.4.0-alpha.1`，不再声明支持 `0.3.x`；旧 `2.0.0-beta.1` 冻结标签仍只对应 DSH `0.3.0-rc.2`。
+- Stop 提醒在 Session 选中非本地执行主机时直接跳过，避免把远端任务与本地工作区清单混用；三个工具保持本地限定，由宿主在调用前拒绝非本地目标。
+- 插件图标替换为最终版 432×432 PNG（Q 版 Poteto + 验证徽章）：`./icon` 导出与打包清单由 `icon.svg` 改为 `icon.png`，旧 SVG 移除。
+
+## [2.0.0-beta.1] - 2026-12-22
+
+### Added
+
+- `lib/manifest.js`：schema 2 归一化、旧 schema 1 只读兼容、未知 schema 拒绝、重复检查 ID 与越界路径校验、检查定义／依赖文件指纹。
+- `lib/report.js`：`PASS`／`FAIL`／`SKIPPED`／`BLOCKED` 汇总、稳定诊断标识、覆盖信息解析、基线创建与 `new`／`existing`／`resolved`／`unknown` 比较。
+- `lib/guard.js`：`off`／`advisory`／`enforce` 控制器；默认不执行，enforce 只运行显式选中的快速检查，并受预算、并发与最大纠正次数约束。
+- `tests/` 与 `node --test`：模拟宿主、临时仓库 fixture 和 65 项行为测试，覆盖授权、执行边界、脚手架、验证语义与 Stop 提醒。
+- 确定性复发实验（`tests/recurrence.test.js`）：fixture 的既有检查看不见隐藏缺陷；加入最小回归测试后失败、修复后通过、保留保护并重新引入缺陷时再次失败，修复后加无关改动不会误报。这是确定性实验，不是模型多次会话评测。
+- Beta 发布前验证：`npm run check` 65 项通过；实际 `npm pack` 文件清单包含全部新增 `lib/` 模块；本机 `web` profile 以临时端口启动隔离 Host，无启动错误。
+
+### Changed
+
+- **破坏性**：`environment_scaffold` 改为 `planScaffold()` + `applyScaffold()`，默认 `dryRun:true`、`scope:"local"`、`includeCi:false`、`tooling:"none"`、`enableGuard:false`；参数由 `include_ci` 改为 camelCase，并新增 `scope`、`tooling`、`enableGuard`、`planId`。默认调用零写入；应用须宿主批准。
+- **破坏性**：清单写入 schema 2。检查增加 `kind`、`cwd`、`timeoutMs`、`cost`、`scope`、`prerequisites`、`source`；guard 增加 `mode` 与 `budgetMs`。旧 schema 1 只读兼容，不自动迁移，不继承执行授权。
+- **破坏性**：`verify_environment` 的结果与参数更新为 `PASS`／`FAIL`／`SKIPPED`／`BLOCKED`，支持 `mode:"baseline"|"current"|"compare"`、`checkIds`、`baselineId`；旧 `checks` 参数保留为别名。
+- 所有检查命令改为逐条申请宿主 `ctx.approval.request()`；批准仅为 `allowed-once`，没有持久授权。缺失或拒绝批准、超时、缺失前置依赖与执行异常均为 `BLOCKED`。
+- 检测到的 Node 工具改用本地 `node_modules` 路径，移除隐式下载的 `npx` 用法；依赖未安装时给出 `BLOCKED` 或显式前置条件，不自动安装。
+- 新清单默认关闭 guard；旧清单的 guard 降级为 `advisory`。快速检查列表为空时保持为空，不再回退到全部检查。
+- 修复混合 Node/Python 项目重复的 `baseline` 检查 ID（改为 `node-syntax`／`python-syntax`）；识别已有兜底脚本但标记为需要审查，不盲目信任。
+- 脚手架只生成计划中的配置；已有配置不覆盖，预览后目标状态变化会使 `planId` 失效。CI 与项目工具配置为独立选项。
+- 文档、人格与按需技能更新：不再把 Stop 提醒描述成无条件自动执行或强制安全边界；明确当前能力尚未在真实 DSH 会话验证。
+- 插件图标改为 ☝️🤓 风格的 Q 版 Poteto：深棕长发、圆金框眼镜、笑眼和两颗大门牙，右手抬起食指，衣领处保留绿色验证徽章；浅蓝圆角底让图标在浅色和深色卡片上保持同样清晰。
+
+### Security
+
+- 项目清单不再包含执行授权；工具参数、清单内容和 `guard.enabled` 都不能替代宿主批准。
+- 每条命令独立授权，批准期间清单变化不会执行新内容；没有 approval 服务时在宿主能力检查中明确报告，执行结果为 `BLOCKED`。
+- scaffold 的 `dryRun:false` 仍需宿主批准；拒绝、取消或缺失授权时零写入。
+- v1 清单只读兼容且不继承执行授权；未知 schema 禁止执行。
+
+### Known limitations
+
+- 真实 DSH 会话中的工具注册、审批 UI、Stop 提醒、基线生命周期与 GUI 展示尚未验证。
+- 基线仅保存在当前会话内存中，不写盘；没有跨会话证据存储。
+- 尚未实现事件驱动的首轮主动缺口探测与缓存；`environment_audit` 仍只做有限配置探测与清单报告。
+- 未实现真实模型多次会话的对照评测，也没有证明“由于本次改造，后续普通 Agent 会被拦住”的复发证据。
+
+## [1.0.0] - 2026-12-22
+
+首个打包基线。
+
+> 历史记录：下文的自动 Stop 门禁与 `environment_scaffold` 默认写入行为已被 `2.0.0-beta.1` 中的安全模型取代。
+
+### Added
+
+- Agent 预设 `environment-first`（显示名 **Environment First**）：环境改造工程教练人格，17 个插件行，包含文件、搜索、终端、网页、后台任务、提问、待办与子代理工具。
+- 运行时插件（`index.js` + `lib/detect.js`、`lib/run.js`、`lib/scaffold.js`）：
+  - `environment_audit`：识别 Node/TypeScript、Python、Go、Rust 技术栈、已有检查与缺口。
+  - `environment_scaffold`：生成 `.dsh/verify.json`、Node/Python 兜底检查脚本、`.github/workflows/dsh-verify.yml`，并补写项目已声明工具的缺失配置（严格 `tsconfig.json`、ESLint 8/9 配置、`vitest.config.ts`、`ruff.toml`、`mypy.ini`、`pytest.ini`）；不覆盖已存在文件。
+  - `verify_environment`：按清单或推断运行检查，输出 PASS/FAIL、耗时与有界输出尾部。
+  - Stop 门禁：仓库存在 `.dsh/verify.json` 且 `guard.enabled !== false` 时，重跑快速检查；失败时经 `agent.steer` 最多拉回 2 次。
+- 技能 `harden-environment` 与 `verify-first`，以及 `verify-first` 的 `references/property-tests.md`、`references/feature-map.md`。
+- 中英文 locale、图标、README（含安装渠道与版本说明）。
+- 版本管理：git 仓库、`CHANGELOG.md`、`RELEASING.md` 发布流程。
+- 包元数据：`keywords`、`scripts.check`，`CHANGELOG.md` 纳入打包清单。
+
+### Security
+
+- `environment_scaffold` 不安装依赖、不覆盖既有文件；门禁只运行清单中的命令，命令失败如实上报。
+
+### Known limitations
+
+- `environment_audit` 之外的真实会话行为尚未验证；属性测试与 feature map 仅提供参考模板，不自动生成测试或文档。
+- 生成严格 `tsconfig` 与 lint 规则后，既有代码可能出现大量报错，需要人工处理## [Unreleased]
+
+### Added
+
+- M2.5b 可选后台自动推进（默认关闭）：`team_orchestrate(action:"set_auto", enabled:true, wallClockMs?, maxAttempts?)` 开启后台去抖自动推进（400ms 合并多次成员回合/任务事件）。后台推进**只派 `pending` 且 `ready` 的已纳管任务**，绝不重派 `in_progress` 任务，也不自动建任务；遇以下停机条件立即停止并仅向 Lead 发送一次 steer 通知：`manual-acceptance-required`（有 manual 判据待 Lead 签署）、`max-attempts-reached`（默认单任务 2 次）、`budget-exhausted`（默认 30 分钟墙钟预算）、`delivery-reconciliation-needed`。`set_auto(enabled:false)` 或 `cancel` 可随时停止。
+- M3 自我演进复发自动提案：`lib/recurrence.js` 从真实 `verify_environment` FAIL 结果中提取稳定 `checkId + diagnosticId`（排除超时、BLOCKED、SKIPPED；compare 模式仅统计可比的新增诊断 `new`，排除基线既有问题）按**独立任务数**累计（同一任务重试只算一次）。当同一诊断在 ≥2 个不同任务中出现且尚未提案时，自动在官方板 `createTask` 一张去重的“环境固化提案”任务并持久化标记（绝不自动改 CI，交由 maintainer 用 `harden-environment` 技能评审落地）。
+
+### Verification
+
+- `npm run check`：133 项测试全部通过（新增后台推进去抖/停机/单次通知单测与跨任务复发去重提案单测）。
+- `npm run test:host`（M1 跨进程回归）与 `npm run test:m2-host`（角色隔离、四崩溃点恢复、429 模型冷却故障转移）全部通过。
+- 三臂真实 LLM A/B 评测与真实 GUI 验收本轮未执行，仍为已知验证缺口。
 
 ## [3.1.0-beta.4] - 2026-12-25
 

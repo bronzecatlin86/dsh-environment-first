@@ -10,6 +10,7 @@ import { runChecks } from './lib/run.js'
 import { applyScaffold, planScaffold } from './lib/scaffold.js'
 import { approvalPolicyFor, approvalService } from './lib/approval.js'
 import { effectiveScopes, sharedLedgerStore } from './lib/ledger.js'
+import { buildRecurrenceEvents, findRecurrenceProposals } from './lib/recurrence.js'
 import { buildCredentialEvents, currentDefinitionFingerprints, workspaceFingerprint } from './lib/acceptance.js'
 import { resolveRootSessionId } from './lib/root-identity.js'
 
@@ -542,6 +543,23 @@ export function apply(ctx) {
             const ref = { taskId: id, workEpoch: snap.epoch }
             if (snap.dispatchKey !== undefined) ref.dispatchKey = snap.dispatchKey
             validTaskRefs.push(ref)
+          }
+          if (leaseStillValid && ledgerRec.healthy) {
+            try {
+              const recEvents = buildRecurrenceEvents(outcome, trackedIds)
+              if (recEvents.length > 0) ledgerStore.commitBatch(rootSessionId, root, recEvents)
+              for (const prop of findRecurrenceProposals(ledgerStore.ensure(rootSessionId, root).state)) {
+                if (typeof ctx.agentTeams?.createTask !== 'function') continue
+                try {
+                  const created = await ctx.agentTeams.createTask(exec.agent, {
+                    subject: '[EFT 环境固化提案] ' + prop.checkId + ' 复发诊断加固 (' + String(prop.diagnosticId).slice(-6) + ')',
+                    description: '同一稳定诊断在 ' + prop.taskIds.length + ' 个独立任务 (' + prop.taskIds.join(', ') + ') 中复发。\n检查项: ' + prop.checkId + '\n诊断: ' + prop.message + '\n\n请 environment maintainer 使用 harden-environment 技能评估是否固化为测试/lint/schema 门禁（仅评估，不要自动改 CI）。',
+                    writeScopes: ['.dsh', 'test'],
+                  })
+                  ledgerStore.commit(rootSessionId, root, { type: 'recurrence_proposed', key: prop.key, proposalTaskId: created.id })
+                } catch {}
+              }
+            } catch {}
           }
           if (!leaseStillValid) {
             credentialLine = 'No credentials recorded: the dispatch lease was revoked or superseded (retry) during verification. Shared pool was left untouched.'
