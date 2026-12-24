@@ -9,6 +9,8 @@ import {
 import { observeOfficialTaskEvent, sharedLedgerStore } from './lib/ledger.js'
 import { checkCompleteGuard, checkWriteGuard, evaluateTaskAcceptance, workspaceFingerprint } from './lib/acceptance.js'
 import { createTeamAcceptanceTool } from './lib/acceptance-tool.js'
+import { createTeamOrchestrateTool } from './lib/orchestrate-tool.js'
+import { createRoleRegistry } from './lib/roles.js'
 import { rememberRootSession, resolveRootAgent } from './lib/root-identity.js'
 
 export const name = 'environment-first-team'
@@ -22,12 +24,15 @@ export function apply(ctx) {
   const roots = new Set()
   const turns = new Map()
   const ledgerStore = sharedLedgerStore(ctx.logger)
+  const roles = createRoleRegistry({ ledgerStore, ctx })
 
   function rootAgentOf(agent) {
     return resolveRootAgent(ctx, agent) ?? agent
   }
 
   function workspaceRootSync(rootAgent) {
+    const current = ctx.workingDirectory?.get?.(rootAgent?.session)
+    if (typeof current === 'string' && current !== '') return current
     const cwd = rootAgent?.session?.header?.cwd
     return typeof cwd === 'string' && cwd !== '' ? cwd : (ctx.workingDirectory?.defaultDirectory ?? process.cwd())
   }
@@ -119,8 +124,12 @@ export function apply(ctx) {
         }
       }
     }
+    const activeLeaseIds = new Set()
+    for (const [tid, d] of Object.entries(rec?.state?.dispatches ?? {})) {
+      if (['intent', 'acked', 'running', 'delivery_unknown'].includes(d.status)) activeLeaseIds.add(tid)
+    }
     const issues = [...collectTeamIssues({
-      tasks, touchedIds: touched, rootId: agent.id, statusOf: id => ctx.agents.get(id)?.status,
+      tasks, touchedIds: new Set([...touched].filter(id => !activeLeaseIds.has(id))), rootId: agent.id, statusOf: id => ctx.agents.get(id)?.status,
     }), ...credentialNotes]
     if (issues.length === 0) return
     state.remindedTurn = turn
@@ -134,6 +143,8 @@ export function apply(ctx) {
   ctx.on('agent/created', async ({ agent, source, signal }) => {
     if (agent === undefined || agent === null) return
     await enableForNewRoot(agent, source, signal)
+    const rootAgent = rootAgentOf(agent)
+    roles.loadRootMembers(String(rootAgent?.session?.id), undefined)
   })
 
   ctx.on('agent/disposed', ({ agent }) => {
@@ -156,6 +167,8 @@ export function apply(ctx) {
     ctx.tools.guard(execution => {
       const agent = execution.agent
       if (agent === undefined || agent === null) return undefined
+      const roleDenial = roles.guardExecution(execution)
+      if (roleDenial !== undefined) return roleDenial
       const name = execution.name ?? execution.toolName
       const args = execution.arguments ?? execution.args ?? {}
       if (!GUARDED_TOOLS.includes(name)) return undefined
@@ -198,7 +211,7 @@ export function apply(ctx) {
         let tasks = []
         try { tasks = ctx.agentTeams.listTasks(agent) } catch {}
         return checkWriteGuard({
-          state: rec.state, tasks, agentId: agent.id, rootId: rootAgent.id, root, toolName: name, args,
+          state: rec.state, tasks, agentId: agent.id, rootId: rootAgent.id, root, agentSessionId: agent.session?.id, toolName: name, args,
         })
       } catch (error) {
         // Fail closed on complete for potentially managed tasks; never silently allow on error.
@@ -212,6 +225,7 @@ export function apply(ctx) {
 
   if (typeof ctx.tools?.register === 'function') {
     ctx.tools.register(createTeamAcceptanceTool({ ctx, ledgerStore, enabled }))
+    ctx.tools.register(createTeamOrchestrateTool({ ctx, ledgerStore, roles, enabled }))
   }
 
   ctx.systemPrompt.section({

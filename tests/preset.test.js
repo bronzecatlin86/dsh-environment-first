@@ -127,3 +127,16 @@ test('Environment First Lite pins its whole tool surface with a native allow whi
     assert.equal(expected.includes(name), false)
   }
 })
+
+test('read-only role presets keep a narrow native allowlist and a messaging channel', () => {
+  for (const id of ['preset-environment-first-scout', 'preset-environment-first-critic']) {
+    const block = presetBlock(id)
+    assert.match(block, /id: tool-subagent-control/)
+    const allowed = allowNames(block)
+    assert.deepEqual(allowed, ['read', 'glob', 'grep', 'read_image', 'environment_audit', 'send_message', 'list_agents'])
+    for (const forbidden of ['bash', 'pwsh', 'write', 'edit', 'apply_patch', 'verify_environment', 'team_task_update', 'team_orchestrate', 'subagent']) {
+      assert.equal(allowed.includes(forbidden), false)
+    }
+  }
+})
+

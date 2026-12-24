@@ -137,6 +137,6 @@ test('mid-run task revision/owner/content edit or check definition edit rejects 
     await tools.get('team_acceptance').execute({ action: 'plan', taskId: 't1', criteria: [{ id: 'c1', description: 'pass', checkIds: ['unit'] }], writeScopes: ['src/x.js'] }, { agent: rootAgent, signal: new AbortController().signal })
     onShell = async () => { task.revision += 1; task.description = 'edited while verifying' }
     const res = await tools.get('verify_environment').execute({ mode: 'current', taskId: 't1' }, { agent: rootAgent, signal: new AbortController().signal, callId: 'x' })
-    assert.match(res.text, /task owner\/status\/scopes\/content or check definitions changed during verification/)
+    assert.match(res.text, /Skipped stale\/changed task\(s\).*t1/)
   } finally { ws.remove() }
 })

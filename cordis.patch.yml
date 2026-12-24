@@ -299,3 +299,88 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
+
+# Read-only role presets used by team_orchestrate for scout and critic members.
+# Native tool allow-list prevents bash/pwsh/write/edit/verify_environment from even being exposed,
+# and team.js additionally installs a role-based execution guard.
+- insert:
+    - id: preset-environment-first-scout
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: environment-first-scout
+        name: Environment First Scout (Team role)
+        description: 'Read-only research role used by Environment First Team orchestration.'
+        order: 9
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                You are a read-only scout teammate in an Environment First Team, powered by {{model}}. Investigate the workspace thoroughly using read, glob, grep, and environment_audit. Do not modify files and do not run shell commands. Send your concise, evidence-backed report to the Lead with send_message({ agent: "lead", message: "..." }) citing exact file paths and line numbers, concrete findings, and open questions; the Lead completes the official task.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 16384
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: scaffold
+            name: '@local/dsh-environment-first'
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow:
+                - read
+                - glob
+                - grep
+                - read_image
+                - environment_audit
+                - send_message
+                - list_agents
+    - id: preset-environment-first-critic
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: environment-first-critic
+        name: Environment First Critic (Team role)
+        description: 'Read-only review role used by Environment First Team orchestration.'
+        order: 10
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                You are a read-only critic teammate in an Environment First Team, powered by {{model}}. Review the artifacts and changes described in your brief for correctness, regressions, missing edge cases, and security or maintainability risks using read, glob, and grep. Do not modify files and do not run shell commands. Send your concrete findings with file paths, severity, and suggested fixes to the Lead with send_message({ agent: "lead", message: "..." }); explicitly say if you find no blocking issues. The Lead completes the official task.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 16384
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: scaffold
+            name: '@local/dsh-environment-first'
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow:
+                - read
+                - glob
+                - grep
+                - read_image
+                - environment_audit
+                - send_message
+                - list_agents

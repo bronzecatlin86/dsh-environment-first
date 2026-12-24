@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+## [3.1.0-beta.3] - 2026-12-25
+
+### Added
+
+- M2 非阻塞编排（开发中，`Unreleased`）：新增 `team_orchestrate` 工具（`advance` / `status` / `retry` / `cancel`）。`advance` 只推进已通过 `team_acceptance(plan)` 纳管的任务并立即返回（绝不长阻塞 Lead 模型循环），未纳管任务列入 skipped 并提示先登记。派生使用 `ctx.subagents.startActivation`（`delivery:'caller'` 不向 Lead 模型发唤醒通知），遵循 `reassign` → 持久化 `dispatch_intent` → 投递 → `dispatch_ack` 顺序并带唯一 `dispatchKey`。跨进程重启对账发现上一进程的休眠成员不可用时，作废旧 lease 并开启新 workEpoch 派生新成员会话，绝不向失效句柄盲投。`retry` 先撤销旧 lease、中断旧成员并推进 epoch 后，**使用全新成员会话派单**以隔离旧上下文副作用；无法确认旧成员停止时标记 `reconciliation_required` 防止同一写域并发接管。
+- 角色隔离与显式凭证（M2）：新增只读预设 `environment-first-scout` 与 `environment-first-critic`（原生 `tool-registry-native` `allow` 仅开放 `read/glob/grep/read_image/environment_audit/send_message/list_agents`，并挂载官方 `tool-subagent-control` 让只读成员能通过 `send_message` 向 Lead 汇报；只读成员不直接完成官方任务，由 Lead 验收后完成），并在全局 `tools.guard` 中叠加按角色 `sessionId` 的运行时白名单拦截（角色映射落盘持久化，跨 Host 冷恢复后仍有效）。`verify_environment` 新增 `taskIds`（Lead 批量合并验证）与 `dispatchKey`（编排成员必填）参数：成员验证必须同时匹配宿主 `sessionId`、活跃租约、`attempt` 与 `workEpoch`；缺失/过期租约（含验证中途被 retry/cancel 撤销）一律拒绝执行或拒绝入账，且不污染共享凭证池。写守卫增加执行租约校验：租约被取消的持有者或与他人重叠租约冲突的写入被拒绝。
+- M2 收口修复：`planAdvance` 使用规范化前缀匹配检测 `src` 与 `src/a.js` 这类写域重叠；`team_orchestrate` 死成员恢复改为对未确认 `intent` 撤销旧 lease、推进 `workEpoch` 并派生新成员接管（旧 key 失效）；补 `startActivation` 后崩溃 failpoint；工作区根目录统一优先读取 `ctx.workingDirectory.get(session)`；工具描述明确 `role` 作用于本次 advance 选中的所有任务。
+- 上游摘要接力与失败上下文自动注入：任务完成时捕获执行报告摘要（`lastSummary`），下游 `advance` 派单自动拼接 `blockedBy` 已完成上游任务的摘要（单条 ≤4000 字符、总预算 ≤16000 字符）并标明 epoch/时间与“仅为交接摘要非凭证”声明；同时附带最近两次 `priorAttempts` 失败上下文。
+- 只读角色汇报通道：scout/critic 预设挂载官方 `tool-subagent-control` 并开放 `send_message`、`list_agents`，但角色 guard 限制只读成员**只能向 Lead 发消息**（禁止 peer 私聊），派单指令明确要求只读角色向 Lead 汇报、由 Lead 验收完成官方任务。
+
+### Fixed
+
+- 写域重叠检查升级为规范化路径前缀匹配（如 `src` 与 `src/a.js` 视为重叠），防止并发 builder 交叉写同一目录。
+- 工作区根路径解析统一优先读取 `ctx.workingDirectory.get(session)`；`ledgerStore.ensure` 增加 `loadedFromDisk` 修复先无路径初始化后带路径不加载磁盘的问题。
+
+### Verification
+
+- `npm run check`：124 项测试全部通过（含新增上游接力预算/内容测试、只读角色 Lead-only 通信限制测试、写域规范化重叠测试），模块导入完整性检查通过。
+- `npm run test:host`（M1 跨进程重启与坏账本 fail-closed）与 `npm run test:m2-host`（角色首次请求工具列表与 bash 强执拦截、冷恢复后只读保持、四崩溃点 `after_start`/`after_reassign`/`after_intent`/`after_send` 跨进程恢复、旧/缺失 `dispatchKey` 零审批拒绝与正确凭证签发、验证中途撤销租约零入账）均在真实 DSH `0.4.0-alpha.1` 隔离 Host（仅官方 `dsh-base` + EFT，零第三方插件）通过。
+
 ## [3.1.0-beta.2] - 2026-12-25
 
 ### Added
