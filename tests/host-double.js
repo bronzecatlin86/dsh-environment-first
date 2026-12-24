@@ -108,6 +108,7 @@ export function createPluginContext(options = {}) {
     },
     workingDirectory: {
       ensure: async () => root,
+      host: () => options.executionHost,
     },
   }
   return {

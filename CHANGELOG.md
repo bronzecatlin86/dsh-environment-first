@@ -4,8 +4,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- 迁移到 DSH `0.4.0-alpha.1`：更新预设对宿主工具注册、`ctx.tools.execute`、`ctx.approval.request()`、`ctx.shell`、`ctx.workingDirectory`、`agent/turn-stopping` 与 `agent.steer` 的兼容验证；在真实隔离 Host 中确认 `environment-first` 预设注册、三个插件工具与内置工具注册、逐条 approval、baseline／compare 和 Stop advisory／enforce 路径可用。
+- 新增 DSH 0.4 非本地执行主机下 Stop 提醒跳过本地清单读取的回归测试与边界说明。
+
 ### Changed
 
+- **宿主兼容性（破坏性）**：`engines.dsh` 由 `^0.3.0-rc.2` 改为 `^0.4.0-alpha.1`，不再声明支持 `0.3.x`；旧 `2.0.0-beta.1` 冻结标签仍只对应 DSH `0.3.0-rc.2`。
+- Stop 提醒在 Session 选中非本地执行主机时直接跳过，避免把远端任务与本地工作区清单混用；三个工具保持本地限定，由宿主在调用前拒绝非本地目标。
 - 插件图标替换为最终版 432×432 PNG（Q 版 Poteto + 验证徽章）：`./icon` 导出与打包清单由 `icon.svg` 改为 `icon.png`，旧 SVG 移除。
 
 ## [2.0.0-beta.1] - 2026-12-22

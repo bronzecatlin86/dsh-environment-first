@@ -307,6 +307,37 @@ test('the advisory guard only reminds and never executes a command', async () =>
   }
 })
 
+test('the Stop guard skips sessions targeting a non-local execution host', async () => {
+  const root = createWorkspace({
+    '.dsh/verify.json': testManifest({
+      guard: { enabled: true, mode: 'advisory', checks: ['unit'], maxContinuations: 1, budgetMs: 5000 },
+    }),
+  }).root
+  try {
+    const context = createPluginContext({
+      root,
+      executionHost: { id: 'remote-host', cwd: '/remote/workspace' },
+      shellResult: { exitCode: 1, stdout: { text: 'FAIL: old failure\n' }, stderr: { text: '' } },
+    })
+    apply(context.ctx)
+    const agent = createAgent()
+    const verified = await tool(context, 'verify_environment').execute({}, fakeExec(agent))
+    assert.match(verified.text, /Verify: FAIL/)
+    const approvalsAfterVerify = context.calls.approval.length
+    const shellAfterVerify = context.calls.shell.length
+    await context.handlers.get('agent/turn-stopping')({
+      agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    assert.equal(context.calls.approval.length, approvalsAfterVerify)
+    assert.equal(context.calls.shell.length, shellAfterVerify)
+    assert.equal(agent.steered.length, 0)
+  } finally {
+    rm(root)
+  }
+})
+
 test('enforce without a baseline discloses but does not execute a guard check', async () => {
   const root = createWorkspace({
     '.dsh/verify.json': testManifest({

@@ -40,7 +40,7 @@
 
 - **从插件商店（索引）安装**：在 Plugins 页开启 **Custom plugin indexes**，进入 **Discover**，添加索引源后安装 **Environment First**。DSH 没有中心化商店，索引由发布者自行托管。
 - **本地开发安装**：在 Plugins 页安装 bundle，或由 Agent 调用 `plugin_manager` 的 `install_bundle` 传入本目录路径。
-- **版本**：`package.json` 的 `version` 遵循 SemVer，变更见 [CHANGELOG.md](CHANGELOG.md)。本轮改动改变了 scaffold 默认行为、工具参数、验证状态语义和清单 schema，已按主版本标记为 `2.0.0-beta.1`：自动检查、真实打包与隔离 Host 启动通过，真实 DSH 核心路径与 GUI 验收仍未完成，因此不进入 RC 或正式 `2.0.0`。维护者的升级与索引发布步骤见工作区的 `RELEASING.md` 与 `STORE-READINESS.md`。
+- **版本与宿主**：`package.json` 的 `version` 遵循 SemVer，变更见 [CHANGELOG.md](CHANGELOG.md)。当前工作区已把 `engines.dsh` 迁移到 `^0.4.0-alpha.1`，不再声明支持 `0.3.x`；最新冻结标签 `2.0.0-beta.1` 只对应 `0.3.0-rc.2`。本轮迁移已通过自动检查、真实打包与 DSH `0.4.0-alpha.1` 隔离 Host 的预设／工具／approval／基线／Stop 冒烟；真实 Web UI 批准交互、真实模型会话与 GUI 验收仍未完成，因此不进入 RC 或正式版。维护者的升级与索引发布步骤见工作区的 `RELEASING.md` 与 `STORE-READINESS.md`。
 
 ## 定位：环境改造工程教练
 
@@ -57,7 +57,7 @@
 这一版先把“谁允许执行”与“检查是否通过”分开：
 
 - **清单位于仓库，授权不在清单里**。仓库里的 `.dsh/verify.json` 可以被模型或提交者修改，因此它只描述检查，不构成执行许可。清单里的任何布尔值、`guard.enabled` 或工具参数都不是用户同意证明。
-- **每条命令逐次申请宿主批准**。运行时插件通过 DSH `0.3.0-rc.2` 的 `ctx.approval.request()` 请求 `allowed-once`。没有 approval 服务、用户拒绝、取消、审计失败或请求异常都得到 `BLOCKED`，不会退回“先跑再看看”。
+- **每条命令逐次申请宿主批准**。运行时插件通过 DSH `0.4.0-alpha.1` 的 `ctx.approval.request()` 请求 `allowed-once`。没有 approval 服务、用户拒绝、取消、审计失败或请求异常都得到 `BLOCKED`，不会退回“先跑再看看”。
 - **批准只绑定那一次运行**。生成命令、工作目录、超时与副作用会写入批准理由；批准后执行的检查对象是批准前捕获的不可变快照，不会在等待批准时重新读取被修改的清单。宿主没有持久授权存储，本插件也不伪造一个。
 - **当前 `never` 策略会直接拒绝**。这是宿主的正常行为，插件不会改策略、不会重试绕过，也不会把拒绝包装成通过。
 - **scaffold 的写入单独授权**。`dryRun:false` 只是意图；没有宿主批准不会写文件。旧计划在预览后遇到目标文件或清单变化会被拒绝并要求重新规划。
@@ -139,6 +139,7 @@
 ## 边界
 
 - 这是一个预设，不是强制策略。它不会拦截写注释、Markdown 或新规则文件；行为取决于模型是否遵循人格与按需技能。
+- 工具只面向本地工作区：DSH 0.4 的远程执行主机选择不在支持范围。宿主会在调用前以 `HOST_UNSUPPORTED` 拒绝三个工具，Stop 提醒也会跳过，而不会读取本机清单或把远端任务误归因到本地。
 - 它不替仓库安装 lint、测试或类型系统，也不决定某个具体约束该用什么机制。仓库已有的规范优先。
 - 没有添加通用 Guard：注释是否必要、Markdown 是否受用户委托，都难以可靠地机械判定；把个人偏好做成全局禁令会产生误伤。
 - 未包含 Poteto 的 Pstack skill 库、eval playbook、外层循环自动化（Grokbot／Cursor Projects）、按仓库生成 feature map 的工具。这些依赖具体平台或仓库评测，通用预设不做假装。
@@ -152,6 +153,6 @@
 
 ## 验证
 
-当前实现已经通过 `npm run check`／`node --test`（65 项）、实际 `npm pack --dry-run` 文件清单核对，以及在本机 `web` profile 上以临时端口启动隔离 Host、确认无启动错误。确定性测试覆盖了：approval 拒绝／缺失／异常时零执行、单次授权不能复用于第二条命令、批准期间修改清单不改变已批准命令、缺失前置依赖不下载也不执行、schema 1 只读兼容、未知 schema 拒绝、重复 ID 拒绝、超时与缺失退出码为 `BLOCKED`、零测试为 `SKIPPED`、语法覆盖与行为覆盖分离、基线 `new`／`existing`／`resolved`／`unknown`、截断输出不归因、scaffold 默认零写入、预览失效、重复应用零差异、旧配置不覆盖、重复检查 ID、既有兜底脚本识别、空快速检查不回退、guard 默认不执行，以及生成脚本的 Node 覆盖标记。另有确定性复发实验（`tests/recurrence.test.js`）：fixture 的既有检查看不见隐藏缺陷，加入最小回归测试后失败、修复后通过、保留保护并重新引入相同缺陷时再次失败，修复后加入无关文档改动不会误报。测试用的是模拟宿主；它们证明控制流与仓库检查能拦住复发，不证明真实宿主授权、模型多次会话表现或实际环境能力。
+当前实现已通过 `npm run check`／`node --test`、实际 `npm pack --dry-run` 文件清单核对，以及 DSH `0.4.0-alpha.1` 隔离 Host 验证：在临时 `web` profile 中启动真实 Host，`agentPresets/list` 注册 `environment-first` 且无 broken 诊断；创建绑定该预设的 Agent 后确认三个工具与内置工具均已注册，并通过真实 `ctx.tools.execute`、`ctx.approval.request()` 与本地 `ctx.shell` 跑通 audit、scaffold 只读计划、baseline／compare 和逐条批准；Stop 的 advisory 与 enforce 路径也经真实 `agent/turn-stopping`、`agent.steer` 触发，enforce 中的检查再次经过宿主批准。确定性测试覆盖了：approval 拒绝／缺失／异常时零执行、单次授权不能复用于第二条命令、批准期间修改清单不改变已批准命令、缺失前置依赖不下载也不执行、schema 1 只读兼容、未知 schema 拒绝、重复 ID 拒绝、超时与缺失退出码为 `BLOCKED`、零测试为 `SKIPPED`、语法覆盖与行为覆盖分离、基线 `new`／`existing`／`resolved`／`unknown`、截断输出不归因、scaffold 默认零写入、预览失效、重复应用零差异、旧配置不覆盖、重复检查 ID、既有兜底脚本识别、空快速检查不回退、guard 默认不执行，以及生成脚本的 Node 覆盖标记。另有确定性复发实验（`tests/recurrence.test.js`）：fixture 的既有检查看不见隐藏缺陷，加入最小回归测试后失败、修复后通过、保留保护并重新引入相同缺陷时再次失败，修复后加入无关文档改动不会误报；以及 DSH 0.4 非本地执行主机下 Stop 提醒跳过本地读取的测试。自动测试使用模拟宿主，证明控制流与仓库检查能拦住复发，不替代真实宿主或模型验证。
 
-**尚未验证**：当前新版本在真实 DSH 会话中的工具注册与调用、`ctx.approval.request()` 与 Web UI 批准的真实交互、Stop 提醒在真实模型回合中的表现、基线在真实 Agent 生命周期中的行为、GUI 中插件描述与图标渲染、真实仓库上的完整 Node／Python 工具链。此前的 1.0.0 会话验证不能替代这些检查。只有完成这些验证后，才能把 README 的能力声明更新为“已在真实会话验证”。
+**尚未验证**：真实 Web UI 的批准点击交互（上述 Host 验证由宿主侧 approval answerer 返回 `allowed-once`，未走浏览器面板）、真实模型多轮会话中的预设与 Stop 行为、GUI 中插件描述与图标渲染、真实仓库上的完整 Node／Python 工具链。此前的 1.0.0 会话验证不能替代这些检查。只有完成这些验证后，才能把 README 的能力声明更新为“已在真实会话验证”。
