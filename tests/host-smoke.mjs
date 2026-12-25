@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -11,14 +11,14 @@ const PKG_ROOT = dirname(HERE)
 function findDshCli() {
   const candidates = [
     process.env.DSH_CLI_ENTRY,
-    '<HOME>/Projects/deepseek-harness/apps/cli/lib/bin.js',
+    join(homedir(), 'Projects/deepseek-harness/apps/cli/lib/bin.js'),
   ].filter(Boolean)
   for (const c of candidates) if (existsSync(c)) return c
   throw new Error('Set DSH_CLI_ENTRY to a built @deepseek-ai/dsh apps/cli/lib/bin.js to run the real Host smoke test')
 }
 
 function findBootRequire() {
-  const cliPkg = '<HOME>/Projects/deepseek-harness/apps/cli/package.json'
+  const cliPkg = process.env.DSH_CLI_PACKAGE_JSON ?? join(homedir(), 'Projects/deepseek-harness/apps/cli/package.json')
   if (existsSync(cliPkg)) return createRequire(cliPkg)
   return createRequire(import.meta.url)
 }
@@ -141,7 +141,7 @@ export async function runHostSmoke({ keepTemp = false } = {}) {
     mkdirSync(join(profileDir, 'node_modules', '@local'), { recursive: true })
     symlinkSync(PKG_ROOT, join(profileDir, 'node_modules', '@local', 'dsh-environment-first'), 'dir')
     // Link official deps resolvable from dsh-base
-    const baseNm = '<HOME>/Projects/deepseek-harness/packages/bundle/base/node_modules'
+    const baseNm = process.env.DSH_BASE_NODE_MODULES ?? join(homedir(), 'Projects/deepseek-harness/packages/bundle/base/node_modules')
     if (existsSync(baseNm)) {
       for (const entry of (await import('node:fs')).readdirSync(baseNm)) {
         if (entry.startsWith('.')) continue

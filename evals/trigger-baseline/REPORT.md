@@ -14,7 +14,7 @@ Scope: offline measurement only. No persona, hook, skill, guard, tool, or packag
 1. **Runtime tool version ≠ repository version.** Classifying by `request/header` `environment_scaffold.description` (rather than cached `system/message` persona text) shows:
    - **`1.0-write-default` (`1.0.0` runtime tool)**: **T01–T09 (9 tasks)**. Tool description starts with `"Write the smallest baseline verification setup..."`; default call `{}` writes `.dsh/verify.json` and `.github/workflows/dsh-verify.yml`, and `environment_audit` reports `Gaps: ci: add a workflow ... Next: run environment_scaffold`.
    - **`2.0-plan-default` (`2.0.0-beta.1` runtime tool)**: **T10–T12 (3 tasks only)**. Tool description starts with `"Plan (and only after explicit dryRun:false..."`; audit no longer pushes CI as a generic per-project gap (`lib/detect.js`, `lib/report.js`), and scaffold defaults to `dryRun: true` with `includeCi: false`.
-2. **Model and task-type confounding.** T01–T10 ran on `example-model`; T11–T12 ran on `model-b`. T10 is a read-only preset comparison; T11–T12 are a long exploratory 3D modeling task interrupted/aborted, not code-repository work. Only 3 tasks ran the current 2.0.0-beta.1 tool contract, and none of them was a normal repository feature/bug-fix task.
+2. **Model and task-type confounding.** T01–T10 ran on `model-a`; T11–T12 ran on `model-b`. T10 is a read-only preset comparison; T11–T12 are a long exploratory 3D modeling task interrupted/aborted, not code-repository work. Only 3 tasks ran the current 2.0.0-beta.1 tool contract, and none of them was a normal repository feature/bug-fix task.
 
 ## 2. Task overview
 

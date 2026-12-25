@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -12,7 +12,7 @@ const PROVIDER_ID = process.env.EFT_SMOKE_PROVIDER ?? 'example-provider'
 
 function findApiKey() {
   if (process.env.EFT_SMOKE_API_KEY) return process.env.EFT_SMOKE_API_KEY
-  const credFile = process.env.EFT_CREDENTIALS_YAML ?? '<HOME>/.dsh/.credentials.yaml'
+  const credFile = process.env.EFT_CREDENTIALS_YAML ?? join(homedir(), '.dsh/.credentials.yaml')
   const text = readFileSync(credFile, 'utf8')
   const m = /^\s{2}EFT_API_KEY:\s*(\S+)\s*$/m.exec(text)
   if (!m) throw new Error('EFT_API_KEY not found and EFT_SMOKE_API_KEY env not set')
@@ -20,7 +20,7 @@ function findApiKey() {
 }
 
 export function runRealLlmSmoke({ budgetMs = 260_000, keepDir, usePool } = {}) {
-  const cliPkg = process.env.DSH_CLI_PACKAGE_JSON ?? '<HOME>/Projects/deepseek-harness/apps/cli/package.json'
+  const cliPkg = process.env.DSH_CLI_PACKAGE_JSON ?? join(homedir(), 'Projects/deepseek-harness/apps/cli/package.json')
   const cliBin = process.env.DSH_CLI_ENTRY ?? join(dirname(cliPkg), 'lib/bin.js')
   const baseNm = process.env.DSH_BASE_NODE_MODULES ?? join(dirname(cliPkg), '../../packages/bundle/base/node_modules')
   const require = createRequire(cliPkg)
@@ -67,7 +67,7 @@ export function runRealLlmSmoke({ budgetMs = 260_000, keepDir, usePool } = {}) {
     '      ' + PROVIDER_ID + ':',
     '        displayName: Example',
     '        api: openai-completions',
-    '        baseURL: https://api.example.com/v1',
+    '        baseURL: ' + (process.env.EFT_SMOKE_BASE_URL ?? 'https://api.example.com/v1'),
     '        apiKeyEnv: EFT_SMOKE_API_KEY',
     '        models:',
     '          - id: ' + MODEL_ID,

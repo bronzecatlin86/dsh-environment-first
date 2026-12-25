@@ -1,14 +1,14 @@
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = dirname(HERE)
 function dshPaths() {
-  const cliPkg = process.env.DSH_CLI_PACKAGE_JSON ?? '<HOME>/Projects/deepseek-harness/apps/cli/package.json'
+  const cliPkg = process.env.DSH_CLI_PACKAGE_JSON ?? join(homedir(), 'Projects/deepseek-harness/apps/cli/package.json')
   const cliBin = process.env.DSH_CLI_ENTRY ?? join(dirname(cliPkg), 'lib/bin.js')
   const baseNm = process.env.DSH_BASE_NODE_MODULES ?? join(dirname(cliPkg), '../../packages/bundle/base/node_modules')
   return { cliPkg, cliBin, baseNm }
@@ -36,7 +36,7 @@ function setupProfile(home) {
   }
 }
 function runnerFor(cliBin, probePath, home, ws, specPrefix) {
-  const llmLibPath = '<HOME>/Projects/deepseek-harness/packages/llm/llm/lib/index.js'
+  const llmLibPath = join(homedir(), 'Projects/deepseek-harness/packages/llm/llm/lib/index.js')
   return (name, payload) => {
     const specFile = join(home, 'spec-' + name + '.json')
     writeFileSync(specFile, JSON.stringify({ cwd: ws, ...payload, outFile: join(home, 'out-' + name + '.json') }))

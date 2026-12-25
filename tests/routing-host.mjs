@@ -1,13 +1,13 @@
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = dirname(HERE)
 export function runRoutingHostTest() {
-  const cliPkg = process.env.DSH_CLI_PACKAGE_JSON ?? '<HOME>/Projects/deepseek-harness/apps/cli/package.json'
+  const cliPkg = process.env.DSH_CLI_PACKAGE_JSON ?? join(homedir(), 'Projects/deepseek-harness/apps/cli/package.json')
   const cliBin = process.env.DSH_CLI_ENTRY ?? join(dirname(cliPkg), 'lib/bin.js')
   const baseNm = process.env.DSH_BASE_NODE_MODULES ?? join(dirname(cliPkg), '../../packages/bundle/base/node_modules')
   const require = createRequire(cliPkg)
@@ -30,7 +30,7 @@ export function runRoutingHostTest() {
     writeFileSync(join(ws, '.dsh/verify.json'), JSON.stringify({ schema: 2, checks: [{ id: 'unit', command: 'node -e "process.exit(0)"', kind: 'custom' }] }))
     const specFile = join(home, 'spec.json'), outFile = join(home, 'out.json')
     writeFileSync(specFile, JSON.stringify({ cwd: ws, outFile }))
-    const patch = ['- insert:', '    - id: routing-probe', '      name: ' + JSON.stringify(pathToFileURL(join(HERE, 'probes/routing-probe.mjs')).href), '      config:', '        specFile: ' + JSON.stringify(specFile), '        llmLibPath: ' + JSON.stringify('<HOME>/Projects/deepseek-harness/packages/llm/llm/lib/index.js'), ''].join('\n')
+    const patch = ['- insert:', '    - id: routing-probe', '      name: ' + JSON.stringify(pathToFileURL(join(HERE, 'probes/routing-probe.mjs')).href), '      config:', '        specFile: ' + JSON.stringify(specFile), '        llmLibPath: ' + JSON.stringify(join(homedir(), 'Projects/deepseek-harness/packages/llm/llm/lib/index.js')), ''].join('\n')
     const patchFile = join(home, 'patch.yml')
     writeFileSync(patchFile, patch)
     execFileSync(process.execPath, [cliBin, '--profile', 'p', '--patch', patchFile], { env: { ...process.env, DSH_HOME: home }, cwd: ws, stdio: 'pipe', timeout: 60_000 })
