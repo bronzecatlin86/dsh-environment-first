@@ -6,7 +6,7 @@ For people coding with DeepSeek Harness: produces check manifests and verificati
 
 Based on [Lauren Tan (Poteto)'s public talks](#design-sources): put judgment into types, lint, and tests rather than piling more rules into prompts.
 
-`v3.1.0-beta.6` · Beta (in development) · Core paths verified on dsh `0.4.0-alpha.1` · [Changelog](CHANGELOG.md)
+`v3.1.0-beta.7` · Beta (in development) · Core paths verified on dsh `0.4.0-alpha.1` · [Changelog](CHANGELOG.md)
 
 [What it is](#what-it-is) · [What you get](#what-you-get) · [Install](#install) · [Does it cost money](#does-it-cost-money) · [Where data lives and how far permissions reach](#where-data-lives-and-how-far-permissions-reach) · [Known limitations](#known-limitations) · [FAQ](#faq) · [Design sources](#design-sources) · [Development and license](#development-and-license)
 

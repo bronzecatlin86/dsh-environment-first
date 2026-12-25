@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [3.1.0-beta.7] - 2026-12-25
+
 ### Added
 
 - **可回读证据日志与内容寻址凭证**（`lib/evidence.js`）：每次真实执行的检查将脱敏后输出落盘至 `.dsh/evidence/<hash>.log`（`0600` 文件 / `0700` 目录，上限 128 KiB，超出保留首尾并在文件头标记截断，最多保留最近 100 份）。`evidenceRef` 定义为该落盘文件精确字节的 sha256，可用 `sha256sum` 直接复核。脱敏统一施加于返回给模型的摘要、`extractDiagnostics`（防密钥随 recurrence 写进账本）与落盘文件；`workspaceFingerprint` 精确忽略 `.dsh/evidence` 子目录，写日志不触发验证前后快照漂移。

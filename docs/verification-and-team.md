@@ -105,7 +105,7 @@
 | `status` | 查看账本健康度、维护者与各纳管任务凭证状态 | 无 |
 | `set_maintainer` | 指定环境维护者（仅 Lead，默认是 Lead） | 成员 ID |
 
-补充机制（当前 Unreleased）：
+补充机制（自 3.1.0-beta.7 起）：
 
 - **证据日志落盘**：每次真实执行的检查把脱敏后输出写入 `.dsh/evidence/<hash>.log`（文件 `0600`、目录 `0700`；最大 128 KiB，超出保留首尾并在文件头标注截断与宿主截断状态；最多保留最近 100 份）。`evidenceRef` 恒等于**该落盘文件精确字节的 sha256**（可用 `sha256sum` 直接复核），不再代表未脱敏原始字节流。脱敏覆盖复合凭证键赋值、Bearer 头、已知密钥前缀与 URL 密码（裸 `token` 变量名不抹），并同步作用于返回摘要和诊断提取（防止密钥随 recurrence 落进账本）；脱敏为尽力而为，文件头已注明。`workspaceFingerprint` 精确忽略 `.dsh/evidence` 目录，写日志不影响写域快照哈希。
 - **连续同签名失败前提挑战**：机器任务连续 2 次 `verify_environment` 失败（允许同一 `workEpoch` 内）且失败签名（排序后的 `checkId:diagnosticId`）完全相同时，账本记录 `failureStreak.premiseChallenge: true`；后续 `advance`/`retry` 派单简报自动注入 Attack the Premise 指令（先写探针直接检验共同假设）。签名变化或 PASS 清零。此项为流程纪律提示，不作文字硬门禁。
