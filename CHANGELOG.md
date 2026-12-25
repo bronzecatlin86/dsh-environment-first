@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 不再把仅供子代理使用的 `scout`/`critic` 角色注册为顶层 Agent 预设，避免它们出现在用户新会话预设选择器中；scout/critic 子代理改用 `environment-first-team` 组合，并由 `team.js` 在 `agent/created` 中依据根账本持久化的 `member_role` 施加 agent 作用域 `tools.restrict`（仅 7 个只读工具）与对应角色 persona（首次请求及冷恢复均生效），运行时 `tools.guard` 继续作为第二层防线。
+
 ## [3.1.0-beta.8] - 2026-12-25
 
 ### Fixed

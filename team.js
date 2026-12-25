@@ -12,7 +12,7 @@ import { createTeamAcceptanceTool } from './lib/acceptance-tool.js'
 import { createTeamOrchestrateTool } from './lib/orchestrate-tool.js'
 import { extractLatestReportText } from './lib/dispatch.js'
 import { classifyRouteFailure } from './lib/routing.js'
-import { createRoleRegistry } from './lib/roles.js'
+import { createRoleRegistry, isReadOnlyRole, READ_ONLY_ALLOW, ROLE_PERSONAS } from './lib/roles.js'
 import { rememberRootSession, resolveRootAgent } from './lib/root-identity.js'
 
 export const name = 'environment-first-team'
@@ -26,6 +26,7 @@ export function apply(ctx) {
   const roots = new Set()
   const turns = new Map()
   const remindedTaskSignatures = new Map()
+  const roleOverlayApplied = new WeakSet()
   const ledgerStore = sharedLedgerStore(ctx.logger)
   const roles = createRoleRegistry({ ledgerStore, ctx })
 
@@ -55,6 +56,37 @@ export function apply(ctx) {
 
   function isRoot(agent) {
     try { return ctx.subagents.rootOf(agent) === agent } catch { return false }
+  }
+
+  function applyRoleOverlay(agent) {
+    if (agent === undefined || agent === null || roleOverlayApplied.has(agent)) return
+    let role
+    try { role = roles.roleOf(agent) } catch (error) {
+      ctx.logger?.warn?.('environment-first role lookup failed: ' + (error instanceof Error ? error.message : String(error)))
+      return
+    }
+    if (!isReadOnlyRole(role)) return
+    const persona = ROLE_PERSONAS[role]
+    if (persona === undefined) return
+    try {
+      if (typeof agent.ctx?.tools?.restrict === 'function') {
+        agent.ctx.tools.restrict({ allow: [...READ_ONLY_ALLOW] })
+      }
+    } catch (error) {
+      ctx.logger?.warn?.('environment-first role tool restriction failed for ' + role + ': ' + (error instanceof Error ? error.message : String(error)))
+    }
+    try {
+      if (typeof agent.ctx?.systemPrompt?.section === 'function') {
+        agent.ctx.systemPrompt.section({
+          name: 'environment-first-role',
+          order: (ctx.systemPrompt.getSectionOrder?.('TEAM_POLICY') ?? 600) + 50,
+          text: persona,
+        })
+      }
+    } catch (error) {
+      ctx.logger?.warn?.('environment-first role persona injection failed for ' + role + ': ' + (error instanceof Error ? error.message : String(error)))
+    }
+    roleOverlayApplied.add(agent)
   }
 
   async function enableForNewRoot(agent, source, signal) {
@@ -252,6 +284,7 @@ export function apply(ctx) {
     await enableForNewRoot(agent, source, signal)
     const rootAgent = rootAgentOf(agent)
     roles.loadRootMembers(String(rootAgent?.session?.id), undefined)
+    applyRoleOverlay(agent)
   })
 
   ctx.on('agent/disposed', ({ agent }) => {

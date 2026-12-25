@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { presetForRole, READ_ONLY_ALLOW, ROLE_PERSONAS } from '../lib/roles.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const text = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
@@ -128,16 +129,17 @@ test('Environment First Lite pins its whole tool surface with a native allow whi
   }
 })
 
-test('read-only role presets keep a narrow native allowlist and a messaging channel', () => {
-  for (const id of ['preset-environment-first-scout', 'preset-environment-first-critic']) {
-    const block = presetBlock(id)
-    assert.match(block, /id: tool-subagent-control/)
-    const allowed = allowNames(block)
-    assert.deepEqual(allowed, ['read', 'glob', 'grep', 'read_image', 'environment_audit', 'send_message', 'list_agents'])
-    for (const forbidden of ['bash', 'pwsh', 'write', 'edit', 'apply_patch', 'verify_environment', 'team_task_update', 'team_orchestrate', 'subagent']) {
-      assert.equal(allowed.includes(forbidden), false)
-    }
+test('scout/critic role presets are not registered as selectable user presets', () => {
+  for (const id of ['preset-environment-first-scout', 'preset-environment-first-critic', 'id: environment-first-scout', 'id: environment-first-critic']) {
+    assert.equal(text.includes(id), false, 'role preset must not be visible as a user preset: ' + id)
   }
+  for (const role of ['builder', 'scout', 'critic']) {
+    assert.equal(presetForRole(role), 'environment-first-team')
+  }
+  assert.deepEqual(READ_ONLY_ALLOW, ['read', 'glob', 'grep', 'read_image', 'environment_audit', 'send_message', 'list_agents'])
+  assert.match(ROLE_PERSONAS.scout, /read-only scout/)
+  assert.match(ROLE_PERSONAS.critic, /## Observed/)
+  assert.match(ROLE_PERSONAS.critic, /## Hypotheses/)
 })
 
 test('published package files include every documentation path referenced by README', () => {

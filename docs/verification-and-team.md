@@ -137,10 +137,10 @@
 | `role` | 用途 | 工具与权限 |
 |---|---|---|
 | `builder`（默认） | 实现与修复 | 完整预设工具面；受 `writeScopes`、维护者与租约守卫约束 |
-| `scout` | 代码库调研 | 只读预设 `environment-first-scout`：`read`/`glob`/`grep`/`read_image`/`environment_audit`/`send_message`/`list_agents`，只能向 Lead 发消息 |
-| `critic` | 只读评审 | 只读预设 `environment-first-critic`：工具面同 scout，侧重找回归、边界与安全风险 |
+| `scout` | 代码库调研 | 使用 `environment-first-team` 子代理组合，并在 `agent/created` 中施加 agent 作用域 `tools.restrict`：只开放 `read`/`glob`/`grep`/`read_image`/`environment_audit`/`send_message`/`list_agents`，并注入只读调研 persona；只能向 Lead 发消息 |
+| `critic` | 只读评审 | 同上组合与工具限制，注入 critic persona（Observed/Hypotheses 两段报告）；侧重找回归、边界与安全风险 |
 
-只读隔离由原生 `tool-registry-native` 白名单和运行时 `tools.guard`（按会话角色持久化映射，Host 冷恢复后仍有效）双层执行；只读成员不直接 `complete` 官方任务，由 Lead 验收后完成。
+只读隔离由宿主 agent 作用域 `tools.restrict`（在 `agent/created` 中按根账本 `member_role` 施加，冷恢复后重新施加）和运行时 `tools.guard`（按会话角色持久化映射，Host 冷恢复后仍有效）双层执行；只读角色不再注册为独立预设，因此不会出现在新任务预设选择器中。只读成员不直接 `complete` 官方任务，由 Lead 验收后完成。
 
 上下文接力与租约：每次派单带唯一 `dispatchKey` 和 `attempt`。成员通过 `send_message` 向 Lead 汇报时即解析消息记录 `lastSummary`（任务完成时再从会话文本兜底捕获），下游派单自动携带上游已完成任务的摘要（单条 ≤ 4000 字符，总计 ≤ 16000 字符，标明 `workEpoch` 并声明「仅为交接摘要非凭证」）及最近失败上下文。写域与外部改派判断统一以官方任务板实时 `writeScopes` 和成员归属为准，编排器自身的派单分配不会误触发 `workEpoch` 递增。
 

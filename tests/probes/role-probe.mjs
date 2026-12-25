@@ -72,7 +72,7 @@ export async function apply(ctx, config) {
         report.leadReceivedReport = leadReceivedReport
         done({ ok: toolsClean && messagingVisible && report.hackedFileExists === false && blockedBash && leadReceivedReport, scoutChildId: report.scoutSessionId, trSample: trText.slice(0, 300), toolsClean, messagingVisible, leadReceivedReport })
       } else if (spec.mode === 'role-p2-cold') {
-        const ch = await ctx.agents.resume({ resumeSessionId: spec.scoutSessionId, setup: async c => { await ctx.agentPresets.mount(c, 'environment-first-scout') } })
+        const ch = await ctx.agents.resume({ resumeSessionId: spec.scoutSessionId, setup: async c => { await ctx.agentPresets.mount(c, 'environment-first-team') } })
         const vis = ch.agent.ctx.tools.getAll(ch.agent).map(t => t.name)
         const wRes = await runTool('write', { file_path: 'src/cold-escape.txt', content: 'x' }, ch.agent)
         report.coldVisible = vis
