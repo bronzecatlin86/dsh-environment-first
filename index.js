@@ -11,7 +11,7 @@ import { applyScaffold, planScaffold } from './lib/scaffold.js'
 import { approvalPolicyFor, approvalService } from './lib/approval.js'
 import { effectiveScopes, sharedLedgerStore } from './lib/ledger.js'
 import { buildRecurrenceEvents, findRecurrenceProposals } from './lib/recurrence.js'
-import { failureSignatureForOutcome } from './lib/orchestrator.js'
+import { buildTaskVerifyOutcomeEvent } from './lib/orchestrator.js'
 import { buildCredentialEvents, currentDefinitionFingerprints, workspaceFingerprint } from './lib/acceptance.js'
 import { resolveRootSessionId } from './lib/root-identity.js'
 
@@ -584,11 +584,8 @@ export function apply(ctx) {
               for (const id of trackedIds) {
                 if (!validIds.has(id)) continue
                 const entry = ledgerRec.state.tasks[id]
-                if (!entry || entry.mode !== 'machine') continue
-                const criteriaChecks = [...new Set((entry.criteria ?? []).flatMap(c => c.checkIds ?? []))]
-                const signature = outcome.status === 'FAIL' ? failureSignatureForOutcome(outcome, criteriaChecks) : undefined
-                const okRun = outcome.status === 'PASS' || Boolean(outcome.baselineDelta?.comparable && outcome.baselineDelta.new?.length === 0 && outcome.baselineDelta.unknown?.length === 0)
-                events.push({ type: 'task_verify_outcome', taskId: id, ok: okRun, signature, epoch: entry.workEpoch, workspaceHash: afterWs.hash })
+                const event = buildTaskVerifyOutcomeEvent(outcome, id, entry, afterWs.hash)
+                if (event !== undefined) events.push(event)
               }
               if (events.length > 0 && ledgerRec.healthy) ledgerStore.commitBatch(rootSessionId, root, events)
               if (skippedTasks.length > 0) credentialLine = 'Skipped stale/changed task(s) (workEpoch changed during verification or task fields changed): ' + skippedTasks.join(', ') + '. '

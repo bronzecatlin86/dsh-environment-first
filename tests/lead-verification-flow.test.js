@@ -20,7 +20,7 @@ test('stale explicit credential with mismatched workspaceHash does not shadow a 
     const state = createEmptyLedger('r1')
     applyPlan(state, { taskId: 't1', mode: 'machine', writeScopes: ['src/a.js'], criteria: [{ id: 'c1', description: 'pass', checkIds: ['unit'] }] })
     const wsHash = workspaceFingerprint(ws.root, ['src/a.js']).hash
-    const defFp = undefined
+    const defFp = 'def-1'
     // Old explicit credential recorded at an older snapshot hash.
     applyLedgerEvent(state, {
       type: 'cred',
@@ -31,7 +31,7 @@ test('stale explicit credential with mismatched workspaceHash does not shadow a 
       type: 'cred',
       credential: { checkId: 'unit', definitionFingerprint: defFp, workspaceHash: wsHash, outcomeKind: 'pass', status: 'PASS', capturedSeq: state.seq },
     })
-    const verdict = evaluateTaskAcceptance(state, 't1', { root: ws.root, definitionFingerprints: new Map() })
+    const verdict = evaluateTaskAcceptance(state, 't1', { root: ws.root, definitionFingerprints: new Map([['unit', defFp]]) })
     assert.equal(verdict.ok, true, 'expected pool PASS to satisfy task despite stale explicit slot: ' + verdict.reasons.join('; '))
   } finally { ws.remove() }
 })

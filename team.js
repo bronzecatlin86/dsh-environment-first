@@ -6,7 +6,7 @@ import {
   shouldAutoEnableTeam,
   TEAM_PROTOCOL,
 } from './lib/team.js'
-import { effectiveScopes, observeOfficialTaskEvent, sharedLedgerStore } from './lib/ledger.js'
+import { effectiveScopes, observeOfficialTaskEvent, sharedLedgerStore, taskTargetChanged } from './lib/ledger.js'
 import { checkCompleteGuard, checkWriteGuard, evaluateTaskAcceptance, workspaceFingerprint } from './lib/acceptance.js'
 import { createTeamAcceptanceTool } from './lib/acceptance-tool.js'
 import { createTeamOrchestrateTool } from './lib/orchestrate-tool.js'
@@ -25,6 +25,7 @@ const GUARDED_TOOLS = ['team_task_update', 'write', 'edit', 'apply_patch', 'envi
 export function apply(ctx) {
   const roots = new Set()
   const turns = new Map()
+  const remindedTaskSignatures = new Map()
   const ledgerStore = sharedLedgerStore(ctx.logger)
   const roles = createRoleRegistry({ ledgerStore, ctx })
 
@@ -166,7 +167,7 @@ export function apply(ctx) {
           if (observeOfficialTaskEvent(temp, task)) {
             ledgerStore.commit(String(session.id), undefined, { type: 'epoch', taskId: id, reason: 'official-state-change' })
           }
-          ledgerStore.commit(String(session.id), undefined, { type: 'board_seen', taskId: id, status: task.status, ownerId: task.ownerId, revision: task.revision, writeScopes: task.writeScopes })
+          ledgerStore.commit(String(session.id), undefined, { type: 'board_seen', taskId: id, status: task.status, ownerId: task.ownerId, revision: task.revision, writeScopes: task.writeScopes, subjectSnapshot: task.subject, descriptionSnapshot: task.description })
         }
       }
       return
@@ -194,13 +195,21 @@ export function apply(ctx) {
       credentialNotes.push('the EFT verification ledger is unhealthy/unreadable (fail-closed) — inspect or reset .dsh/team-ledger')
     } else if (rec !== undefined) {
       const root = workspaceRootSync(agent)
+      const noteOnce = (id, signature, text) => {
+        const key = String(agent.session.id) + '\u0000' + String(id)
+        if (remindedTaskSignatures.get(key) === signature) return
+        remindedTaskSignatures.set(key, signature)
+        credentialNotes.push(text)
+      }
       for (const id of new Set([...touched, ...Object.keys(rec.state.dispatches ?? {})])) {
         const board = tasks.find(t => t.id === id)
         const entry = rec.state.tasks[id]
         if (entry === undefined) continue
         if (board?.status === 'completed') {
-          if (!evaluateTaskAcceptance(rec.state, id, { root }).ok) {
-            credentialNotes.push('completed task ' + id + ' has stale/missing EFT acceptance credentials — reopen or re-verify it')
+          const completedVerdict = evaluateTaskAcceptance(rec.state, id, { root })
+          if (!completedVerdict.ok) {
+            noteOnce(id, 'completed-stale:' + entry.workEpoch + ':' + (entry.seenRevision ?? '') + ':' + String(completedVerdict.workspaceHash ?? ''),
+              'completed task ' + id + ' has stale/missing EFT acceptance credentials — reopen or re-verify it')
           }
           continue
         }
@@ -211,11 +220,14 @@ export function apply(ctx) {
         const d = rec.state.dispatches?.[id]
         const hasActiveLease = Boolean(d && !['done', 'cancelled', 'superseded'].includes(d.status))
         if (verdict.ok) {
-          credentialNotes.push('task ' + id + ' has valid credentials but is still in_progress — run team_task_update(action:"complete", task_id:"' + id + '") or account for it')
+          noteOnce(id, 'valid:' + entry.workEpoch + ':' + String(verdict.workspaceHash ?? ''),
+            'task ' + id + ' has valid credentials but is still in_progress — run team_task_update(action:"complete", task_id:"' + id + '") or account for it')
         } else if (entry.mode === 'machine' && entry.lastSummaryEpoch === entry.workEpoch && entry.lastSummary && (touched.has(id) || hasActiveLease)) {
-          credentialNotes.push('task ' + id + ' reported results and awaits Lead verification — run verify_environment({ taskId: "' + id + '" }) in your turn, then team_task_update(action:"complete", task_id:"' + id + '") (or reopen/state why)')
+          noteOnce(id, 'reported:' + entry.workEpoch + ':' + (entry.lastSummaryAt ?? '') + ':' + String(entry.lastSummary).length,
+            'task ' + id + ' reported results and awaits Lead verification — run verify_environment({ taskId: "' + id + '" }) in your turn, then team_task_update(action:"complete", task_id:"' + id + '") (or reopen/state why)')
         } else if (touched.has(id)) {
-          credentialNotes.push('task ' + id + ' is in_progress and its owner is idle — assign, message, or account for the next step')
+          noteOnce(id, 'idle:' + entry.workEpoch + ':' + (entry.updatedAt ?? '') + ':' + (entry.seenRevision ?? ''),
+            'task ' + id + ' is in_progress and its owner is idle — assign, message, or account for the next step')
         }
       }
     }
@@ -246,6 +258,10 @@ export function apply(ctx) {
     if (agent === undefined || agent === null) return
     roots.delete(agent.session.id)
     turns.delete(agent.session.id)
+    const prefix = String(agent.session.id) + '\u0000'
+    for (const key of [...remindedTaskSignatures.keys()]) {
+      if (key.startsWith(prefix)) remindedTaskSignatures.delete(key)
+    }
   })
 
   let orchToolRef
@@ -294,7 +310,7 @@ export function apply(ctx) {
             const board = liveBoardTask
             const entry = rec.state.tasks[boardTaskId]
             if (entry !== undefined && board !== undefined) {
-              if ((entry.seenStatus === 'completed' && board.status !== 'completed') || ((entry.seenHasOwner !== (board.ownerId !== undefined)) || (entry.seenHasOwner && entry.seenOwnerId !== board.ownerId))) {
+              if ((entry.seenStatus === 'completed' && board.status !== 'completed') || ((entry.seenHasOwner !== (board.ownerId !== undefined)) || (entry.seenHasOwner && entry.seenOwnerId !== board.ownerId)) || taskTargetChanged(entry, board)) {
                 // Live board says reopened/owner-changed even if event listener missed it: require fresh epoch.
                 const adjusted = structuredClone(rec.state)
                 adjusted.tasks[boardTaskId].workEpoch += 1

@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 修复证据日志文件头的 `# command:` / `# checkId:` 未脱敏，导致检查命令中内联的密钥（如 `Authorization: Bearer ...`）以明文写入 `.dsh/evidence/*.log` 的问题；文件头与正文统一经过 `redactSecrets`。
+- 修复本地截断时文件头 `truncatedLocally` 与实际不一致的问题：先生成最终正文并确定截断状态，再生成与实际一致的文件头。
+- 修复 `verify_environment` 的 `BLOCKED`／`SKIPPED` 等非决定性结果写入 `task_verify_outcome` 后清零连续失败计数、抹掉 Attack the Premise 触发信号的问题；现在只有真实 PASS／可比无新增回归，或带诊断签名的真实 FAIL 才更新失败 streak。
+- 加强脱敏覆盖：支持引号内含空格的密码值（如 `password = "my secret passphrase"`）以及大写复合凭证变量（如 `NPM_TOKEN=...`），并保持普通 `token` 变量名不被误伤。
+- 证据日志写入改为「同目录临时文件 + 原子 rename」；已存在但内容不匹配哈希的残留/损坏文件会被重写修复，保证 `evidenceRef` 恒等于落盘文件字节的 sha256。
+- 官方任务板修改 `subject`／`description` 现在会推进任务 `workEpoch` 并使旧凭证失效（账本事件观察、对账、`team_acceptance` status 以及 `complete` 守卫的 live 检查全路径生效，不再等下一轮事件才拦）。
+- 修复 Stop 守卫在已有活跃派单的任务上跨回合反复 steer（DSH 中 `steer` 进入 next-step 会开启新 turn，可形成自激提醒循环）：改为按任务状态签名去重，同一未变化状态只提醒一次；状态变化或新汇报才再次提醒。
+- 账本完整性：`applyLedgerEvent` 先校验事件再更新 `seq`/`appliedEventIds`；非法或未知事件被拒绝时不消耗序号/幂等键；`commitBatch` 任一事件无效则整批拒绝不写 JSONL；冷加载发现非法事件时标记账本为 unhealthy（fail-closed）。
+- 幂等重复 `team_acceptance(action:"plan")`（同一 criteria/scopes/任务标题描述、`workEpoch` 不变）现在保留 `lastSummary`、`lastSummaryEpoch`、`failureStreak`，不再静默抹掉 builder 汇报与 Attack the Premise 计数。
+- 凭证 `definitionFingerprint` 匹配改为 fail-closed：当前定义缺失（检查被移除/未知）或候选凭证缺少指纹时不再放行旧 PASS。
+- `forbidSharedPool` 现在只跳过共享凭证池写入，仍会写入任务专属 explicit 凭证（原实现会连带丢弃任务凭证；目前无调用方传此标记）。
+- 任务标题/描述变更判定改用完整规范化文本的 sha256 指纹（显示用 `subjectSnapshot`/`descriptionSnapshot` 仍截断存储），超过 4000 字符的描述尾部修改也会推进 `workEpoch` 并使旧凭证失效；旧条目仍兼容截断快照比较。
+- 证据日志截断改为按 UTF-8 字符边界切分，不再切出半个多字节字符；文件头的 `command`/`checkId` 字段先限长再脱敏，超大输入也能保持头部有界。
+- 修复 `redactSecrets` 的 URL/大写环境变量正则在大段单行输出上的灾难性回溯（100 万字符输入约 150ms，原先会卡死）；限定 scheme/变量名前缀长度。
+
 ## [3.1.0-beta.7] - 2026-12-25
 
 ### Added
