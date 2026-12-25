@@ -95,7 +95,7 @@ Full parameter lists, credential invalidation rules, and role permissions live i
 
 The source is public on [GitHub](https://github.com/bronzecatlin86/dsh-environment-first), but the package is **not published to npm or an index yet** (`private: true`), so install it from a local checkout:
 
-1. Open **Plugins**, choose to install a local bundle, and select the `environment-first-preset/` directory (the folder containing `package.json`).
+1. Open **Plugins**, choose to install a local bundle, and select the repository root (the folder containing `package.json`).
 2. Start a **new task** and pick **Environment First** under Custom presets.
 
 > Once published, index installation will be: Plugins → turn on **Custom plugin indexes** → add the publisher's index URL → install from **Discover**. There is no official mirror index; only add indexes from publishers you trust.
@@ -106,10 +106,10 @@ From this repository's root (`web` is the default profile name; substitute yours
 
 ```sh
 # Link the local checkout (edits apply to new sessions immediately)
-dsh plugin --profile web add ./environment-first-preset
+dsh plugin --profile web add .
 
 # Or pack an offline tarball and install it
-cd environment-first-preset && npm pack --pack-destination /tmp && cd ..
+npm pack --pack-destination /tmp
 # Pass the .tgz path printed by npm pack in the previous step
 dsh plugin --profile web add <path-to-generated.tgz>
 ```

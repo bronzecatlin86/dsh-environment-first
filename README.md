@@ -95,7 +95,7 @@
 
 源码已公开在 [GitHub](https://github.com/bronzecatlin86/dsh-environment-first)，但包**尚未上架**（`private: true`，没有公开 npm 包或索引地址），所以现在走本地安装：
 
-1. 打开 **插件（Plugins）** 页，选择安装本地组合包，选中 `environment-first-preset/` 文件夹（里面有 `package.json` 的那一层）。
+1. 打开 **插件（Plugins）** 页，选择安装本地组合包，选中仓库根目录（里面有 `package.json` 的那一层）。
 2. 装好后**新建任务**，在预设菜单「自定义」分组选 **Environment First**。
 
 > 将来正式发行后会开放索引安装：在 Plugins 页开启「自定义插件索引」→ 添加发布者的索引 URL → 在「发现」里安装。没有官方镜像站，第三方索引可能滞后或被篡改，届时请只加可信来源。
@@ -106,18 +106,18 @@
 
 ```sh
 # 直接链接本地目录（改源码立即对之后的新会话生效）
-dsh plugin --profile web add ./environment-first-preset
+dsh plugin --profile web add .
 
 # 或者用离线包：先打包，再把生成的 .tgz 文件路径传给 add
-cd environment-first-preset && npm pack --pack-destination /tmp && cd ..
-dsh plugin --profile web add /tmp/local-dsh-environment-first-3.1.0-beta.6.tgz
+npm pack --pack-destination /tmp
+dsh plugin --profile web add /tmp/local-dsh-environment-first-3.1.0-beta.8.tgz
 ```
 
 装完重启对应的 dsh 进程。bundle 本身零第三方依赖，拷进断网机器也能装；但它要检查的项目如果缺本地依赖，插件不会联网去装。
 
 ### 怎么确认装好了
 
-1. **插件页**显示 `@local/dsh-environment-first` 已启用、版本 `3.1.0-beta.6`，没有「加载失败」。
+1. **插件页**显示 `@local/dsh-environment-first` 已启用、版本 `3.1.0-beta.8`，没有「加载失败」。
 2. **新建任务**的预设菜单「自定义」里出现 Environment First 系列选项。
 3. 对它说一句「跑一下 `environment_audit`」，能收到一份仓库体检报告。
 
