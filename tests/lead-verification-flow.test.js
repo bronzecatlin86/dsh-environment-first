@@ -65,12 +65,12 @@ test('set_auto halts once with lead-verification-required when a machine builder
     const rootSessionId = 'root-auto-verify'
     const ledgerStore = createLedgerStore({ persist: false })
     const rec = ledgerStore.ensure(rootSessionId, ws.root)
-    applyPlan(rec.state, { taskId: 't1', mode: 'machine', writeScopes: ['src/a.js'], criteria: [{ id: 'c1', description: 'unit', checkIds: ['unit'] }] })
+    applyPlan(rec.state, { taskId: 't1', mode: 'machine', writeScopes: ['src/a.js'], criteria: [{ id: 'c1', description: 'unit', checkIds: ['unit'] }], subjectSnapshot: 'impl', descriptionSnapshot: 'Fix src/a.js until unit passes' })
     applyLedgerEvent(rec.state, { type: 'dispatch_lease', taskId: 't1', attempt: 1, workEpoch: 1, sessionId: 'child-1', dispatchKey: 'DK1', status: 'acked', writeScopes: ['src/a.js'] })
     applyLedgerEvent(rec.state, { type: 'last_summary', taskId: 't1', text: 'Implemented fix in src/a.js; local test passes.' })
     applyLedgerEvent(rec.state, { type: 'last_summary_meta', taskId: 't1', summaryEpoch: rec.state.tasks.t1.workEpoch })
 
-    const boardTasks = [{ id: 't1', subject: 'impl', status: 'in_progress', ready: false, ownerId: 'child-1', writeScopes: ['src/a.js'] }]
+    const boardTasks = [{ id: 't1', subject: 'impl', description: 'Fix src/a.js until unit passes', status: 'in_progress', ready: false, ownerId: 'child-1', writeScopes: ['src/a.js'] }]
     const childAgent = { id: 'child-1', session: { id: 'child-1' }, status: 'idle' }
     const rootAgent = {
       id: rootSessionId, session: { id: rootSessionId, header: { cwd: ws.root } }, status: 'idle',

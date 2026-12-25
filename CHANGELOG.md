@@ -4,8 +4,34 @@
 
 ## [Unreleased]
 
+### Added — 成员常驻池与受控自主协作（M1–M3）
+
+以下四个开关全部默认关闭，只由 Lead 通过 `team_orchestrate(action:"set_pool_config", …)` 显式开启并持久化到根账本；关闭任一开关只停止该类**新**行为，不粗暴撤销在途租约或丢弃未决事务（未对账预占继续由对账器推进收口）。官方 Team 板始终是唯一任务状态源，成员池只是可从账本重建的索引。
+
+- **M1a 逻辑成员名册 + 调度基线**（`lib/member-pool.js`、`lib/pool-metrics.js`）：账本 `state.pool` 维护可重建的成员池名册（稳定编号如 `builder-1`、角色、1–3 个 `domainTags` 软标签、任务/会话履历）；`team_acceptance(action:"plan")` 新增可选 `domainTags`。派单优先选同 role 的空闲逻辑成员（`domainTags` 亲和排序，匹配不到允许跨标签；critic 永不复用，已交报告但任务仍 `in_progress` 的成员不算空闲）；默认 `reuseSession=false` 时每次仍新开执行会话。统一容量闸门 `canSpawnMore` 同时检查池活跃成员软上限 6 与宿主槽位。`team_orchestrate(action:"status")` 额外报告成员池与调度基线指标（任务等待时间、执行会话启动数、Lead 人工干预计数、验收积压、成员忙闲数；**复用率本身不是成功指标**）。
+- **M1b 同会话上下文复用**（`reuseSession`，默认关闭）：仅当成员空闲、上次执行会话仍存活且 `idle`、无未关闭 turn/未响应 `tool/call` 且无未终态租约时，才向该旧会话发送新简报；任一条件不满足即退回新开执行会话（逻辑成员身份延续）。复用会话的写入由不可变三态 `turnLease` 控制：`turn/start` 先 `pending`，仅首个恰为一条且匹配 `authorizedBriefMessageId`/`[brief-id:…]` 的 `user/message` 批次（且 `turn/start.seq > authorizedAfterSeq`）进入 `authorized`，混合批次或不匹配永久 `denied`；写守卫按 `execution.callId → turn` 校验当前唯一未终态租约三元组与 `writeScopes`，旧 turn/旧 epoch/旧 dispatchKey 的迟到写一律拒绝。复用会话报告首行必须为 `[report taskId=… dispatchKey=… epoch=…]`，缺 tag 或不匹配不写 `lastSummary`、不触发 done/auto。送达幂等：`sendMessage` 超时先 `readEvents` 核对 `dispatchKey`/`brief-id` 是否已进会话日志，已送达绝不重发，未送达才回退新会话。真实宿主事件契约仍待 P0-reuse 探针，开关保持默认关闭。
+- **M2a 受控认领与公共准入**（`pullClaim`，默认关闭）（`lib/orchestrate-tool.js`、`lib/orchestrator.js`）：成员可用 `team_orchestrate(action:"claim", taskId, expectedRevision)` 接受邀请，或用 `decline:true` + `note` 婉拒（仅记录为该成员的不匹配参考，不改官方板、不写租约、不惩罚）。`claim`/`decline` 仅限非根成员且强制 `exec.agent.session.id` 本人，critic 任务不可认领；`pullClaim=false` 时拒绝并提示走正常 `advance`。认领在根级串行临界区以 `pool_reservation` 状态机（`reserving → committed/rolled_back/reconciling/frozen/awaiting-replan`）先持久化预占、再写 `member_role`、再以 Lead 身份对官方板 `reassign` CAS；仅明确的 revision/状态冲突才回滚 `member_role` 并 `rolled_back`，普通抛错/超时/无法辨识一律按结果未知标 `reconciling` 冻结写权、绝不猜测回滚；成功后核对 `workEpoch` 与 plan 仍有效，才写正式 `dispatch_lease` 并由**独立执行会话**承接正式简报（认领/邀请会话不持租约、无写权）。`checkTaskDispatchable` 统一 `planAdvance` 与 `claim` 的准入（已 enroll、上游完成且凭证有效、写域不与未终态租约重叠、未对账预占优先拒绝）。
+- **M2b 对账恢复 + 候选邀请**：新增 Lead-only `team_orchestrate(action:"reconcile")`，按**最新官方快照**分支、绝不用时间宽限猜测：官方归属仍是预占成员且 revision/workEpoch/plan/无其他租约全部确认才幂等补写正式租约并 `committed`；确认不了转 `awaiting-replan` 冻结；owner 为第三人或仍为原 owner 且 revision 未推进时保持冻结交 Lead；回滚释放仅当官方 `reassign` CAS 成功、revision 推进且紧接 `getTask` 复读一致（三重一致）才 `rolled_back`。`pullClaim` 开启时，`advance` 会对本次未派出的就绪任务向**最多 2 个**空闲匹配成员发候选邀请（同 task+member 去重不再重复，60s 窗口以 `expiresAt` 记录，`advance` 派单优先；邀请不写板、不建租约、不授写权）。
+- **M3a 受控横向协调**（`peerCoord`，默认关闭）（`lib/peer-coord.js`、`lib/roles.js`）：开启时 builder 可向**同一根树内另一 builder** 发 `send_message`，首行必须匹配 `^[coord:(contract|order|conflict|blocker)] task=<任务 id>`（任务 id 须为官方板/账本已知），同一会话 10 秒内 ≤2 条、单 turn ≤3 条（仅成功消息消耗额度，turn 边界重置 per-turn 次数但 10s 窗口继续生效）；消息不赋予任何权限/依赖/验收/写域，写守卫仍只认官方 `writeScopes` 与有效租约。关闭时 builder 仅可发给 Lead，scout/critic 维持原规则；跨树或发给非 builder 一律拒绝。
+- **M3b 预算内自动扩容与无租约上下文轮换**（`autoScale`，默认关闭）：挂在现有 auto-advance 节流周期内，不新增调度器。全部条件满足才自动 +1 并派 1 个任务：该角色（builder/scout）有 ≥2 个 `pending && ready`、已 enroll、通过 `checkTaskDispatchable`、无活跃 dispatch 且未被本轮 advance 选中的任务，其中 ≥2 个 `writeScopes` 互不重叠；该角色池内空闲逻辑成员为 0；`canSpawnMore` 允许（池活跃 <6 且宿主槽位 >1）；无验收积压（无已交报告且超 5 分钟未 completed 的任务）且宿主审批策略不是 `never`。每次自动扩容后冷却 30 秒；条件不满足时只向 Lead 按不同原因各提醒一次（去重）。关闭时既不自动扩容也不轮换；开启后轮换仅对无未终态租约成员生效：上下文占比 >70%（可读取时）或累计跨领域完成任务 >8 时标 `retired`（保留领域标签与履历），下次派单开新 session 替代，持租约者不中途轮换。
+- 上述开关默认全关且独立降级：关闭只停止新行为，已发邀请自然到期，`reserving/reconciling/frozen/awaiting-replan` 未决预占继续由对账器推进并持续受写守卫与准入保护。验证边界：当前会话审批策略为 `never` 时 `verify_environment` 仍返回 `BLOCKED`（零执行、零审批请求），机器验收与 M1b 真机复用探针均属**未验证**，不得宣称 PASS。
+
+### Added
+
+- `environment_audit`（及无清单时的 `detect`）在根目录自身没有可检测检查项时，会浅层下钻子目录（最多 3 层、最多 8 个项目目录，跳过 `node_modules`/`.dsh`/隐藏目录）发现嵌套项目（如外层仓库目录或空壳 monorepo 根目录下的插件包）。子目录检查 ID 带 `<cwd>:` 前缀、`cwd` 指向子目录，`environment_audit` 输出额外列出 `Project directories found below workspace root` 与每条检查的 `cwd`。
+
 ### Fixed
 
+- 元认知型 Lead（角色不漂移）：Team 模式下 Lead 不再亲自读代码/跑 shell/改文件/直拉通用子代理，而是作为决策与验收中枢工作。
+  - 新增 `skills/lead-orchestration`：以「触发条件 + 思考动作 + 一句核心自问 + 分支出口」组织的派活与元认知手册（区分讨论/点头/动工授权、证据时效、耦合与接口契约、反作弊验收、静态调查能力边界、U-turn 停派清理），覆盖 20+ 种用户输入形态。
+  - 双层工具收权（仅根 Lead 且 Team 开启）：`tools.guard` 执行时拒绝 `bash/read/grep/glob/read_image/edit/write/apply_patch/subagent/subagent_fork/run_code` 与 `environment_scaffold(dryRun:false)` 并给出派单引导；`tools.restrict({ deny })` 同步隐藏其余工具 schema（宿主保留的 `run_code` 不可经 `restrict` 命名，由执行 guard 拦截）。`reconcileLeadPolicy` 随 Team 开关、自动开启、恢复与销毁幂等挂摘，绝不限制成员（子代理为独立平级 scope，不继承 Lead 限制）。
+  - 移除模拟用户消息（`agent/pre-step` 伪 `role:'user'`）的 Planning Nudge 注入；`TEAM_PROTOCOL` 只对根 Lead 渲染，删除冲突的「Do useful work yourself when fastest」，新增 Lead 专属角色段（引用 `lead-orchestration` skill）与结构化「项目态势面板」section（仅任务 id、状态枚举、依赖/决策门、凭证计数、审批策略，绝不插入成员报告原文或任务标题）。
+  - `team_acceptance` 新增只读 `action:"inspect"`：按任务返回板状态、登记标准、派单轮次、标明自述与过期轮次的成员报告、凭证有效性及当前审批策略，不读文件、不写账本，给 Lead 提供「验收观察窗」。
+  - 环境维护写守卫：非根环境维护者直接修改 `.dsh/verify.json` 必须同时满足「被指定为维护者 + 持有已登记且 `in_progress`、写域精确覆盖 `.dsh/verify.json` 的任务」，`.dsh/team-ledger` 永不直写。
+  - 审批阻塞可解释：审批策略为 `never` 时，`verify_environment` 保持零审批请求/零命令执行，并在阻塞原因中明确告知切换为 `ask` 进行单次授权（绝不自动降级 manual 冒充通过）。
+- 修复“在空白会话里先创建了 Agent、首条消息前才切换到 Environment First Team 预设”时 Team 模式不会自动开启的问题：`team.js` 现在监听 `agent-preset/selected`，在事件发布后的微任务里检查最新预设、子属事件中是否有历史 `team/mode` 选择以及是否已到首轮，满足条件时自动开启官方 Team；seeded 会话仍在分叉创建新 Agent 时开启，resume 会话保守保持原有选择。
+- 修复 `team_orchestrate` 在未配置 `modelPool` / 显式模型时直接继承 Lead 当前模型、绕过 DSH「子智能体默认模型」设置的问题：现在优先使用宿主的 `subagentModelSelection.defaultRoute()`（即设置中的默认子代理模型），未配置时才回退到 Lead 模型；`modelPool` 仍保持最高优先级。
+- 子目录检查链路同步修正：`checkPrerequisites` 从检查自身 `cwd` 向上查找 `node_modules`（兼容 monorepo 依赖提升到根目录）并支持 `file` 前置条件在子目录解析；`checkFingerprint` 纳入子目录配置/脚本引用文件的哈希，子项目 `package.json` 变化会使旧基线正确失效；生成的 CI 工作流对非根目录检查写入 `working-directory`。
 - 不再把仅供子代理使用的 `scout`/`critic` 角色注册为顶层 Agent 预设，避免它们出现在用户新会话预设选择器中；scout/critic 子代理改用 `environment-first-team` 组合，并由 `team.js` 在 `agent/created` 中依据根账本持久化的 `member_role` 施加 agent 作用域 `tools.restrict`（仅 7 个只读工具）与对应角色 persona（首次请求及冷恢复均生效），运行时 `tools.guard` 继续作为第二层防线。
 
 ## [3.1.0-beta.8] - 2026-12-25

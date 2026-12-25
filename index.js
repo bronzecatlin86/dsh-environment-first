@@ -48,10 +48,14 @@ function formatAudit(root, report, read, capabilities) {
   const lines = []
   lines.push('Workspace: ' + root)
   lines.push('Stacks: ' + (report.stacks.length > 0 ? report.stacks.join(', ') : 'none recognized'))
+  if (Array.isArray(report.subprojects) && report.subprojects.length > 0) {
+    lines.push('Project directories found below workspace root: ' + report.subprojects.join(', '))
+  }
   if (report.checks.length > 0) {
     lines.push('Checks detected from project files:')
     for (const check of report.checks) {
-      lines.push('- ' + check.id + ': ' + check.command + ' [' + check.kind + ', ' + check.cost + '; ' + check.source + ']')
+      const cwdNote = check.cwd && check.cwd !== '.' ? '; cwd: ' + check.cwd : ''
+      lines.push('- ' + check.id + ': ' + check.command + ' [' + check.kind + ', ' + check.cost + cwdNote + '; ' + check.source + ']')
     }
   } else {
     lines.push('Checks detected from project files: none')
@@ -255,6 +259,8 @@ export function apply(ctx) {
     description:
       'Inspect the workspace read-only: stacks, existing checks, manifest schema and validity, guard mode, CI, '
       + 'and whether this host can authorize command execution, including its effective approval policy. '
+      + 'When the workspace root itself has no runnable checks, shallowly searches subdirectories (subprojects) '
+      + 'and scopes discovered checks to their own cwd. '
       + 'It never writes files or runs checks.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: TEXT_OUTPUT,
@@ -482,10 +488,17 @@ export function apply(ctx) {
           return { text: 'Verify NOT run: ' + preflightError + '. Zero commands were executed and no host approval was requested.' }
         }
         const trackedIds = requestedTaskIds.filter(id => ledgerRec?.state.tasks[id] !== undefined)
-        const snapshotScopes = [...new Set(trackedIds.flatMap(id => effectiveScopes((() => { try { return ctx.agentTeams?.getTask?.(exec.agent, id) } catch { return undefined } })(), ledgerRec.state.tasks[id])))].filter(Boolean)
+        const taskScopes = new Map(trackedIds.map(id => {
+          let boardTask
+          try { boardTask = ctx.agentTeams?.getTask?.(exec.agent, id) } catch {}
+          return [id, effectiveScopes(boardTask, ledgerRec.state.tasks[id]).filter(Boolean)]
+        }))
+        const snapshotScopes = [...new Set(trackedIds.flatMap(id => taskScopes.get(id)))]
         const startSnapshots = new Map(trackedIds.map(id => {
           const entry = ledgerRec.state.tasks[id]
-          return [id, { epoch: entry.workEpoch, dispatchKey: activeDispatch?.taskId === id ? activeDispatch.dispatchKey : (ledgerRec.state.dispatches[id]?.dispatchKey) }]
+          const scopes = taskScopes.get(id)
+          const before = mode === 'baseline' ? { hash: undefined, capped: false } : workspaceFingerprint(root, scopes)
+          return [id, { epoch: entry.workEpoch, dispatchKey: activeDispatch?.taskId === id ? activeDispatch.dispatchKey : (ledgerRec.state.dispatches[id]?.dispatchKey), scopes, beforeHash: before.hash, beforeCapped: before.capped }]
         }))
         const capturedSeq = ledgerRec?.state.seq ?? 0
         const beforeWs = mode === 'baseline' ? { hash: undefined, capped: false } : workspaceFingerprint(root, snapshotScopes)
@@ -527,6 +540,7 @@ export function apply(ctx) {
           const afterWs = workspaceFingerprint(root, snapshotScopes)
           const endDefMap = currentDefinitionFingerprints(root)
           const validTaskRefs = []
+          const taskHashes = new Map()
           const skippedTasks = []
           for (const id of trackedIds) {
             const snap = startSnapshots.get(id)
@@ -541,10 +555,22 @@ export function apply(ctx) {
               skippedTasks.push(id)
               continue
             }
+            // Each task's credentials are tied to its OWN writeScopes snapshot. A task whose scope
+            // changed while the checks ran must not be signed from the after-run hash.
+            const afterTask = workspaceFingerprint(root, snap.scopes)
+            const taskSnapshotStable = snap.beforeCapped === false && afterTask.capped === false
+              && snap.beforeHash !== undefined && afterTask.hash !== undefined && snap.beforeHash === afterTask.hash
+            if (!taskSnapshotStable) {
+              skippedTasks.push(id)
+              continue
+            }
             const ref = { taskId: id, workEpoch: snap.epoch }
             if (snap.dispatchKey !== undefined) ref.dispatchKey = snap.dispatchKey
             validTaskRefs.push(ref)
+            taskHashes.set(id, snap.beforeHash)
           }
+          const overallStable = beforeWs.capped === false && afterWs.capped === false
+            && beforeWs.hash !== undefined && afterWs.hash !== undefined && beforeWs.hash === afterWs.hash
           if (leaseStillValid && ledgerRec.healthy) {
             try {
               const recEvents = buildRecurrenceEvents(outcome, validTaskRefs.map(ref => ref.taskId))
@@ -571,25 +597,29 @@ export function apply(ctx) {
           }
           if (!leaseStillValid) {
             credentialLine = 'No credentials recorded: the dispatch lease was revoked or superseded (retry) during verification. Shared pool was left untouched.'
-          } else if (afterWs.capped || !afterWs.hash || beforeWs.hash !== afterWs.hash) {
+          } else if (!overallStable) {
             credentialLine = 'No verification credentials recorded: workspace snapshot changed or exceeded limits while checks ran.'
           } else {
             const defsUnchanged = selected.every(check => startDefMap.get(check.id) === endDefMap.get(check.id))
             if (!defsUnchanged) {
               credentialLine = 'No credentials recorded: check definitions changed during verification.'
             } else {
-              const events = buildCredentialEvents(outcome, { workspaceHash: afterWs.hash, capturedSeq, taskRefs: validTaskRefs })
+              const events = []
+              for (const ref of validTaskRefs) {
+                // Sign with the before-run hash that was confirmed unchanged after the run.
+                events.push(...buildCredentialEvents(outcome, { workspaceHash: taskHashes.get(ref.taskId), capturedSeq, taskRefs: [ref] }))
+              }
               // Track same-task consecutive identical failure signatures (exact diagnostic match only; changes/PASS reset).
               const validIds = new Set(validTaskRefs.map(ref => ref.taskId))
               for (const id of trackedIds) {
                 if (!validIds.has(id)) continue
                 const entry = ledgerRec.state.tasks[id]
-                const event = buildTaskVerifyOutcomeEvent(outcome, id, entry, afterWs.hash)
+                const event = buildTaskVerifyOutcomeEvent(outcome, id, entry, taskHashes.get(id))
                 if (event !== undefined) events.push(event)
               }
               if (events.length > 0 && ledgerRec.healthy) ledgerStore.commitBatch(rootSessionId, root, events)
-              if (skippedTasks.length > 0) credentialLine = 'Skipped stale/changed task(s) (workEpoch changed during verification or task fields changed): ' + skippedTasks.join(', ') + '. '
-              if (validTaskRefs.length > 0) credentialLine = (credentialLine ?? '') + (outcome.status === 'PASS' || (outcome.baselineDelta?.comparable && outcome.baselineDelta.new?.length === 0 && outcome.baselineDelta.unknown?.length === 0) ? 'Recorded real machine verification results for task(s) ' + validTaskRefs.map(r => r.taskId).join(', ') + ' (snapshot ' + afterWs.hash.slice(0, 12) + ').' : 'No passing results in this run; any prior passing credential for these checks at this snapshot was revoked.')
+              if (skippedTasks.length > 0) credentialLine = 'Skipped stale/changed task(s) (workEpoch changed during verification, task fields changed, or task scope snapshot unstable): ' + skippedTasks.join(', ') + '. '
+              if (validTaskRefs.length > 0) credentialLine = (credentialLine ?? '') + (outcome.status === 'PASS' || (outcome.baselineDelta?.comparable && outcome.baselineDelta.new?.length === 0 && outcome.baselineDelta.unknown?.length === 0) ? 'Recorded real machine verification results for task(s) ' + validTaskRefs.map(r => r.taskId).join(', ') + ' (each at its own writeScopes snapshot).' : 'No passing results in this run; any prior passing credential for these checks at this snapshot was revoked.')
             }
           }
         }

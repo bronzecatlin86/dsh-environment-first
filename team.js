@@ -2,17 +2,27 @@ import { randomUUID } from 'node:crypto'
 
 import {
   collectTeamIssues,
+  formatLeadSituationalPanel,
   formatTeamGuardMessage,
+  leadToolDenial,
+  LEAD_RESTRICT_DENY,
+  LEAD_ROLE_ANCHOR,
   shouldAutoEnableTeam,
+  shouldAutoEnableTeamOnPresetSelection,
   TEAM_PROTOCOL,
 } from './lib/team.js'
 import { effectiveScopes, observeOfficialTaskEvent, sharedLedgerStore, taskTargetChanged } from './lib/ledger.js'
 import { checkCompleteGuard, checkWriteGuard, evaluateTaskAcceptance, workspaceFingerprint } from './lib/acceptance.js'
+import { approvalPolicyFor } from './lib/approval.js'
 import { createTeamAcceptanceTool } from './lib/acceptance-tool.js'
 import { createTeamOrchestrateTool } from './lib/orchestrate-tool.js'
-import { extractLatestReportText } from './lib/dispatch.js'
+import {
+  checkTurnLeaseWriteGuard, createTurnLeaseTracker, extractLatestReportText, handleTurnLeaseEvent,
+  isReusedSession, rebuildTurnLeaseTracker, turnLeaseInfo, validateMemberReport,
+} from './lib/dispatch.js'
 import { classifyRouteFailure } from './lib/routing.js'
 import { createRoleRegistry, isReadOnlyRole, READ_ONLY_ALLOW, ROLE_PERSONAS } from './lib/roles.js'
+import { createPeerCoordGuard, createPeerTurnTracker } from './lib/peer-coord.js'
 import { rememberRootSession, resolveRootAgent } from './lib/root-identity.js'
 
 export const name = 'environment-first-team'
@@ -25,10 +35,54 @@ const GUARDED_TOOLS = ['team_task_update', 'write', 'edit', 'apply_patch', 'envi
 export function apply(ctx) {
   const roots = new Set()
   const turns = new Map()
+  // Per reused-member-session turnLease state (in-memory; rebuilt from session events on cold start).
+  const turnTrackers = new Map()
   const remindedTaskSignatures = new Map()
   const roleOverlayApplied = new WeakSet()
+  const leadRestrictDisposers = new Map()
   const ledgerStore = sharedLedgerStore(ctx.logger)
-  const roles = createRoleRegistry({ ledgerStore, ctx })
+  const peerTurns = createPeerTurnTracker()
+  const peerCoord = createPeerCoordGuard({
+    ctx,
+    ledgerStore,
+    rootOf: agent => rootAgentOf(agent),
+    rootPathOf: agent => workspaceRootSync(agent),
+    turnOf: sessionId => peerTurns.turnOf(sessionId),
+  })
+  const roles = createRoleRegistry({ ledgerStore, ctx, peerCoord })
+
+  // Hide site-work tool schemas from root Lead in Team mode (execution guard is the hard boundary).
+  // Idempotent per agent instance; lifted as soon as Team turns off, or the agent/plugin disposes.
+  function reconcileLeadPolicy(agent) {
+    if (agent === undefined || agent === null) return
+    const shouldRestrict = isRoot(agent) && enabled(agent)
+    const existing = leadRestrictDisposers.get(agent)
+    if (shouldRestrict && existing === undefined) {
+      const restrict = agent.ctx?.tools?.restrict
+      if (typeof restrict === 'function') {
+        try {
+          const dispose = restrict.call(agent.ctx.tools, { deny: [...LEAD_RESTRICT_DENY] })
+          leadRestrictDisposers.set(agent, typeof dispose === 'function' ? dispose : () => {})
+        } catch (error) {
+          ctx.logger?.warn?.('environment-first Lead tool schema restriction failed (execution guard still active): ' + (error instanceof Error ? error.message : String(error)))
+        }
+      }
+    } else if (!shouldRestrict && existing !== undefined) {
+      leadRestrictDisposers.delete(agent)
+      try { existing() } catch {}
+    }
+  }
+
+  function reconcileAllLeadPolicies() {
+    for (const agent of ctx.agents?.list?.() ?? []) reconcileLeadPolicy(agent)
+  }
+
+  function disposeLeadPolicies() {
+    for (const [agent, dispose] of leadRestrictDisposers) {
+      try { dispose() } catch {}
+      leadRestrictDisposers.delete(agent)
+    }
+  }
 
   function rootAgentOf(agent) {
     return resolveRootAgent(ctx, agent) ?? agent
@@ -48,6 +102,61 @@ export function apply(ctx) {
       turns.set(sessionId, state)
     }
     return state
+  }
+
+  function memberRootSessionId(session) {
+    const parentId = session?.header?.parentSession
+    if (parentId === undefined) return undefined
+    try {
+      const live = ctx.agents?.get?.(session.id)
+      return String(resolveRootAgent(ctx, live ?? { session, id: session.id })?.session?.id ?? parentId)
+    } catch { return String(parentId) }
+  }
+
+  /** Feed every member session event into the turnLease tracker; only reuse-bound sessions are tracked. */
+  function trackMemberTurnEvent(session, event) {
+    if (session?.header?.parentSession === undefined) return
+    try {
+      const rootId = memberRootSessionId(session)
+      if (rootId === undefined) return
+      const rec = ledgerStore.peek(rootId)
+      if (!rec?.healthy || !isReusedSession(rec.state, session.id)) return
+      let tracker = turnTrackers.get(session.id)
+      if (tracker === undefined) {
+        tracker = createTurnLeaseTracker()
+        turnTrackers.set(session.id, tracker)
+      }
+      const info = turnLeaseInfo(rec.state, session.id)
+      handleTurnLeaseEvent(tracker, event, { lease: info.lease })
+    } catch (error) {
+      ctx.logger?.warn?.('environment-first turnLease tracking skipped for session ' + String(session?.id) + ': ' + (error instanceof Error ? error.message : String(error)))
+    }
+  }
+
+  /** Cold recovery: replay committed session events; anything not reconstructable stays denied. */
+  async function recoverMemberTurnTracker(agent) {
+    const session = agent?.session
+    if (session === undefined || session.header?.parentSession === undefined) return
+    try {
+      const rootId = memberRootSessionId(session)
+      if (rootId === undefined) return
+      const rec = ledgerStore.peek(rootId)
+      if (!rec?.healthy || !isReusedSession(rec.state, session.id)) return
+      if (typeof session.readEvents !== 'function') return
+      const events = await session.readEvents(0)
+      const info = turnLeaseInfo(rec.state, session.id)
+      const recovered = rebuildTurnLeaseTracker(events, { lease: info.lease })
+      const existing = turnTrackers.get(session.id)
+      if (existing === undefined) {
+        turnTrackers.set(session.id, recovered)
+        return
+      }
+      // Keep already-observed live state; only fill in the turns/calls the snapshot contributes.
+      for (const [turn, entry] of recovered.turns) if (!existing.turns.has(turn)) existing.turns.set(turn, entry)
+      for (const [callId, binding] of recovered.calls) if (!existing.calls.has(callId)) existing.calls.set(callId, binding)
+    } catch (error) {
+      ctx.logger?.warn?.('environment-first turnLease recovery skipped for session ' + String(session?.id) + ': ' + (error instanceof Error ? error.message : String(error)))
+    }
   }
 
   function enabled(agent) {
@@ -103,6 +212,26 @@ export function apply(ctx) {
     }
     if (!shouldAutoEnableTeam({ source, origin, enabled: false, events })) return
     await ctx.agentTeams.setEnabled(agent, true, signal)
+    reconcileLeadPolicy(agent)
+  }
+
+  async function enableForPresetSelection(agent, session, signal) {
+    const origin = session?.header?.origin
+    if (origin === 'subagent') return
+    if (enabled(agent) || signal?.aborted) return
+    const readOwned = async () => session.seq > session.inheritedEventCount
+      ? await session.readEvents(session.inheritedEventCount)
+      : []
+    let events = await readOwned()
+    if (!shouldAutoEnableTeamOnPresetSelection({ origin, enabled: false, events })) return
+    // Re-read after the first await: the user may have switched preset again or disabled Team meanwhile.
+    events = await readOwned()
+    if (signal?.aborted || enabled(agent)) return
+    if (!shouldAutoEnableTeamOnPresetSelection({ origin, enabled: false, events })) return
+    roots.add(session.id)
+    rememberRootSession(agent)
+    await ctx.agentTeams.setEnabled(agent, true, signal)
+    reconcileLeadPolicy(agent)
   }
 
   async function captureAssistantSummary(session, parentId) {
@@ -124,15 +253,37 @@ export function apply(ctx) {
       const cur = latest.state.dispatches?.[dispatch.taskId]
       if (!cur || cur.sessionId !== session.id || ['cancelled', 'superseded', 'done'].includes(cur.status)) return
       if (typeof entry.lastSummaryAt === 'number' && entry.lastSummaryAt >= (dispatch.startedAt ?? 0)) return
+      // Reused-session reports must carry the exact first-line tag of the current non-terminal lease;
+      // untagged or mismatched text is never attributed by session guessing and never advances state.
+      const report = validateMemberReport(latest.state, session.id, found.text)
+      if (!report.ok) {
+        ctx.logger?.warn?.('environment-first report capture ignored for reused member session ' + String(session.id).slice(0, 12) + ': ' + report.reason)
+        return
+      }
       ledgerStore.commitBatch(rootId, latest.rootPath, [
         { type: 'last_summary', taskId: dispatch.taskId, text: found.text.slice(0, 2500), source: found.source },
-        { type: 'last_summary_meta', taskId: dispatch.taskId, summaryEpoch: entry.workEpoch },
+        { type: 'last_summary_meta', taskId: dispatch.taskId, summaryEpoch: report.lease !== undefined ? report.lease.workEpoch : entry.workEpoch },
       ])
     } catch {}
   }
 
   function recordEvent(session, event) {
     if (session === undefined || session === null) return
+    // Member turns are not root-tracked below, so the peer-coordination turn
+    // budget reads its own boundary stream for every session.
+    peerTurns.observe(session.id, event)
+    trackMemberTurnEvent(session, event)
+    if (event.type === 'agent-preset/selected' && event.data?.agentPreset === 'environment-first-team') {
+      const agent = ctx.agents?.get?.(session.id)
+      if (agent !== undefined) {
+        queueMicrotask(() => {
+          void enableForPresetSelection(agent, session).catch(error => {
+            ctx.logger?.warn?.('environment-first team auto-enable after preset selection failed: '
+              + (error instanceof Error ? error.message : String(error)))
+          })
+        })
+      }
+    }
     if (event.type === 'team/mode' && event.data?.enabled === true) {
       roots.add(session.id)
       rememberRootSession(ctx.agents.get?.(session.id))
@@ -182,7 +333,15 @@ export function apply(ctx) {
           const ownerRootId = String(recR.state.rootSessionId)
           const memberTaskId = Object.keys(recR.state.dispatches ?? {}).find(tid => recR.state.dispatches[tid]?.sessionId === session.id && !['cancelled', 'superseded'].includes(recR.state.dispatches[tid]?.status))
           if (msgText && memberTaskId !== undefined && recR.state.tasks[memberTaskId]) {
-            ledgerStore.commitBatch(ownerRootId, recR.rootPath, [{ type: 'last_summary', taskId: memberTaskId, text: msgText.slice(0, 2500), source: 'send_message' }, { type: 'last_summary_meta', taskId: memberTaskId, summaryEpoch: recR.state.tasks[memberTaskId].workEpoch }])
+            const report = validateMemberReport(recR.state, session.id, msgText)
+            if (!report.ok) {
+              ctx.logger?.warn?.('environment-first report capture ignored for reused member session ' + String(session.id).slice(0, 12) + ': ' + report.reason)
+            } else {
+              ledgerStore.commitBatch(ownerRootId, recR.rootPath, [
+                { type: 'last_summary', taskId: memberTaskId, text: msgText.slice(0, 2500), source: 'send_message' },
+                { type: 'last_summary_meta', taskId: memberTaskId, summaryEpoch: report.lease !== undefined ? report.lease.workEpoch : recR.state.tasks[memberTaskId].workEpoch },
+              ])
+            }
           }
         }
       }
@@ -284,13 +443,23 @@ export function apply(ctx) {
     await enableForNewRoot(agent, source, signal)
     const rootAgent = rootAgentOf(agent)
     roles.loadRootMembers(String(rootAgent?.session?.id), undefined)
+    await recoverMemberTurnTracker(agent)
     applyRoleOverlay(agent)
+    reconcileLeadPolicy(agent)
   })
 
   ctx.on('agent/disposed', ({ agent }) => {
     if (agent === undefined || agent === null) return
+    const disposeRestrict = leadRestrictDisposers.get(agent)
+    leadRestrictDisposers.delete(agent)
+    if (disposeRestrict !== undefined) {
+      try { disposeRestrict() } catch {}
+    }
     roots.delete(agent.session.id)
     turns.delete(agent.session.id)
+    turnTrackers.delete(agent.session.id)
+    peerTurns.forget(agent.session.id)
+    peerCoord.forgetSession(String(agent.session.id))
     const prefix = String(agent.session.id) + '\u0000'
     for (const key of [...remindedTaskSignatures.keys()]) {
       if (key.startsWith(prefix)) remindedTaskSignatures.delete(key)
@@ -300,6 +469,9 @@ export function apply(ctx) {
   let orchToolRef
   ctx.on('session/event', (session, event) => {
     recordEvent(session, event)
+    if (event.type === 'team/mode') {
+      reconcileAllLeadPolicies()
+    }
     if (event.type === 'turn/end' || (event.type === 'team/task' && event.data?.task?.status === 'completed')) {
       const rootSessionId = session.header?.parentSession ? String(session.header.parentSession) : String(session.id)
       orchToolRef?.triggerAutoForRoot?.(rootSessionId)
@@ -322,6 +494,11 @@ export function apply(ctx) {
       if (roleDenial !== undefined) return roleDenial
       const name = execution.name ?? execution.toolName
       const args = execution.arguments ?? execution.args ?? {}
+      // Lead direct-work boundary: evaluated before write/complete checks, never skipped for root Lead in Team.
+      if (isRoot(agent) && enabled(agent)) {
+        const leadDenial = leadToolDenial(name, args)
+        if (leadDenial !== undefined) return leadDenial
+      }
       if (!GUARDED_TOOLS.includes(name)) return undefined
       let teamEnabled = false
       try { teamEnabled = enabled(agent) } catch { teamEnabled = false }
@@ -363,6 +540,19 @@ export function apply(ctx) {
         }
         let tasks = []
         try { tasks = ctx.agentTeams.listTasks(agent) } catch {}
+        if (name === 'write' || name === 'edit' || name === 'apply_patch') {
+          const turnDenial = checkTurnLeaseWriteGuard({
+            state: rec.state,
+            sessionId: agent.session?.id,
+            callId: execution.callId,
+            toolName: name,
+            args,
+            root,
+            tracker: turnTrackers.get(String(agent.session?.id)),
+            tasks,
+          })
+          if (turnDenial !== undefined) return turnDenial
+        }
         return checkWriteGuard({
           state: rec.state, tasks, agentId: agent.id, rootId: rootAgent.id, root, agentSessionId: agent.session?.id, toolName: name, args,
         })
@@ -370,6 +560,15 @@ export function apply(ctx) {
         // Fail closed on complete for potentially managed tasks; never silently allow on error.
         if (name === 'team_task_update' && args?.action === 'complete') {
           return 'Environment First Team: verification guard encountered an internal error (fail-closed): ' + (error instanceof Error ? error.message : String(error))
+        }
+        if (name === 'write' || name === 'edit' || name === 'apply_patch') {
+          // Legacy fresh-session behavior is unchanged; reused-session writes fail closed on internal errors.
+          try {
+            const recNow = ledgerStore.peek(rootSessionId)
+            if (recNow?.healthy && isReusedSession(recNow.state, String(agent.session?.id ?? ''))) {
+              return 'Environment First Team: reuse-session write guard encountered an internal error (fail-closed): ' + (error instanceof Error ? error.message : String(error))
+            }
+          } catch {}
         }
         return undefined
       }
@@ -379,7 +578,12 @@ export function apply(ctx) {
   if (typeof ctx.tools?.register === 'function') {
     ctx.tools.register(createTeamAcceptanceTool({ ctx, ledgerStore, enabled }))
     orchToolRef = createTeamOrchestrateTool({ ctx, ledgerStore, roles, enabled })
-    if (typeof ctx.effect === 'function') ctx.effect(() => () => { orchToolRef?.autoController?.dispose?.() })
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(() => () => {
+        orchToolRef?.autoController?.dispose?.()
+        disposeLeadPolicies()
+      })
+    }
     ctx.tools.register(orchToolRef)
   }
 
@@ -387,6 +591,30 @@ export function apply(ctx) {
     name: GUARD_SECTION,
     retirement: GUARD_SECTION_RETIREMENT,
     order: (ctx.systemPrompt.getSectionOrder?.('TEAM_POLICY') ?? 600) + 1,
-    text: ({ agent }) => enabled(agent) ? TEAM_PROTOCOL : '',
+    text: ({ agent }) => (enabled(agent) && isRoot(agent)) ? TEAM_PROTOCOL : '',
+  })
+
+  ctx.systemPrompt.section({
+    name: 'environment-first-lead-role',
+    order: (ctx.systemPrompt.getSectionOrder?.('TEAM_POLICY') ?? 600) + 2,
+    text: ({ agent }) => (isRoot(agent) && enabled(agent)) ? LEAD_ROLE_ANCHOR : '',
+  })
+
+  ctx.systemPrompt.section({
+    name: 'environment-first-lead-situation',
+    order: (ctx.systemPrompt.getSectionOrder?.('TEAM_POLICY') ?? 600) + 3,
+    text: ({ agent }) => {
+      if (!isRoot(agent) || !enabled(agent)) return ''
+      let tasks = []
+      try { tasks = ctx.agentTeams.listTasks(agent) ?? [] } catch {}
+      const rec = ledgerStore.peek(String(agent.session?.id))
+      const state = rec?.healthy ? rec.state : { tasks: {}, rootSessionId: String(agent.session?.id) }
+      return formatLeadSituationalPanel({
+        tasks,
+        state,
+        maintainerId: state.maintainerId ?? agent.id,
+        approvalPolicy: approvalPolicyFor(ctx, agent),
+      })
+    },
   })
 }

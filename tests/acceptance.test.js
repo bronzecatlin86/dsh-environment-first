@@ -184,7 +184,7 @@ test('ledger survives a fresh store reload from disk, and write guards block led
     assert.match(h.checkTool('write', { file_path: '.dsh/verify.json' }, worker), /environment maintainer/)
     assert.match(h.checkTool('environment_scaffold', { dryRun: false, planId: 'x' }, worker), /environment maintainer/)
     assert.equal(h.checkTool('environment_scaffold', { dryRun: true }, worker), undefined)
-    assert.equal(h.checkTool('write', { file_path: '.dsh/verify.json' }, h.rootAgent), undefined)
+    assert.match(h.checkTool('write', { file_path: '.dsh/verify.json' }, h.rootAgent), /Team Lead does not directly/)
     assert.match(h.checkTool('write', { file_path: 'other/out.js' }, worker), /outside your assigned task write scopes/)
     assert.equal(h.checkTool('edit', { file_path: 'src/allowed.js' }, worker), undefined)
     assert.match(h.checkTool('write', { file_path: '../outside.js' }, worker), /escapes the shared workspace root/)
