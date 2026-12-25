@@ -6,7 +6,7 @@
 
 思路来自 [Lauren Tan（Poteto）的公开分享](#设计出处)：少往提示词里塞规则，多把规则变成类型、lint 和测试。
 
-`v3.1.0-beta.8` · Beta（开发中，未公开发行） · 已在 dsh `0.4.0-alpha.1` 验证核心路径，真实浏览器与多轮模型验收未完成 · [变更记录](CHANGELOG.md)
+`v3.1.0-beta.8` · Beta（开发中，源码已公开，未上架索引） · 已在 dsh `0.4.0-alpha.1` 验证核心路径，真实浏览器与多轮模型验收未完成 · [变更记录](CHANGELOG.md)
 
 [它是什么](#它是什么) · [装上以后有什么](#装上以后有什么) · [怎么安装](#怎么安装) · [要花钱吗](#要花钱吗) · [数据在哪、权限到哪](#数据在哪权限到哪) · [已知限制](#已知限制) · [常见问题](#常见问题) · [设计出处](#设计出处) · [开发与许可](#开发与许可)
 
@@ -93,7 +93,7 @@
 
 ### 方式一：插件页 UI（现在就能用）
 
-目前**尚未公开发行**（包为 `private: true`，没有公开 npm 包或索引地址），所以现在走本地安装：
+源码已公开在 [GitHub](https://github.com/bronzecatlin86/dsh-environment-first)，但包**尚未上架**（`private: true`，没有公开 npm 包或索引地址），所以现在走本地安装：
 
 1. 打开 **插件（Plugins）** 页，选择安装本地组合包，选中 `environment-first-preset/` 文件夹（里面有 `package.json` 的那一层）。
 2. 装好后**新建任务**，在预设菜单「自定义」分组选 **Environment First**。
@@ -202,6 +202,6 @@ dsh plugin --profile web add /tmp/local-dsh-environment-first-3.1.0-beta.6.tgz
 ## 开发与许可
 
 - **跑测试**：在本目录执行 `npm run check`（语法检查 + `node --test`）。Host 冒烟测试需要本机已构建的 `@deepseek-ai/dsh` CLI（`npm run test:host`、`npm run test:m2-host`）。
-- **反馈问题**：公开仓库的 Issues 将在正式发行时一并开放。在那之前，本地开发直接把现象、用到的预设和 `verify_environment` 原始输出贴给维护者即可。
+- **反馈问题**：到 [Issues](https://github.com/bronzecatlin86/dsh-environment-first/issues) 提交现象、用到的预设和 `verify_environment` 原始输出。
 - **详细文档与参数**：[docs/verification-and-team.md](docs/verification-and-team.md)；版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 - **许可证**：[MIT](LICENSE)。

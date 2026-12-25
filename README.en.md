@@ -93,7 +93,7 @@ Full parameter lists, credential invalidation rules, and role permissions live i
 
 ### Option A: Plugins UI (works today)
 
-The package is **not publicly published** (`private: true`, no public npm package or hosted index yet), so install it locally:
+The source is public on [GitHub](https://github.com/bronzecatlin86/dsh-environment-first), but the package is **not published to npm or an index yet** (`private: true`), so install it from a local checkout:
 
 1. Open **Plugins**, choose to install a local bundle, and select the `environment-first-preset/` directory (the folder containing `package.json`).
 2. Start a **new task** and pick **Environment First** under Custom presets.
@@ -204,5 +204,4 @@ Three takeaways drive the design:
 
 Run tests with `npm run check` inside this directory · See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup · [docs/verification-and-team.md](docs/verification-and-team.md) (Chinese) for parameter details · [CHANGELOG.md](CHANGELOG.md) · [MIT](LICENSE) licensed.
 
-<!-- Maintainer before release: after enabling Issues on the public repo, replace the line below with "**Feedback**: open an [issue](https://github.com/<owner>/<repo>/issues) with the preset name, raw `verify_environment` output, and reproduction steps." and delete this comment -->
-**Feedback**: open an issue on this repository's Issues page with the preset name, raw `verify_environment` output, and reproduction steps.
+**Feedback**: open an [issue](https://github.com/bronzecatlin86/dsh-environment-first/issues) with the preset name, raw `verify_environment` output, and reproduction steps.
