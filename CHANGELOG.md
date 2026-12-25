@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [3.1.0-beta.8] - 2026-12-25
+
 ### Fixed
 
 - 修复证据日志文件头的 `# command:` / `# checkId:` 未脱敏，导致检查命令中内联的密钥（如 `Authorization: Bearer ...`）以明文写入 `.dsh/evidence/*.log` 的问题；文件头与正文统一经过 `redactSecrets`。
@@ -20,6 +22,13 @@
 - 任务标题/描述变更判定改用完整规范化文本的 sha256 指纹（显示用 `subjectSnapshot`/`descriptionSnapshot` 仍截断存储），超过 4000 字符的描述尾部修改也会推进 `workEpoch` 并使旧凭证失效；旧条目仍兼容截断快照比较。
 - 证据日志截断改为按 UTF-8 字符边界切分，不再切出半个多字节字符；文件头的 `command`/`checkId` 字段先限长再脱敏，超大输入也能保持头部有界。
 - 修复 `redactSecrets` 的 URL/大写环境变量正则在大段单行输出上的灾难性回溯（100 万字符输入约 150ms，原先会卡死）；限定 scheme/变量名前缀长度。
+
+### Verification
+
+- `npm run check`：161 项测试全部通过；`npm run test:host`、`npm run test:m2-host`（orchestration + routing）与 `npm run test:real-approval-host` 全部通过。
+- `npm pack --dry-run` 文件清单核对通过（41 个文件，含运行模块与文档）。
+- 从干净 clone 复验 `npm run check`、`npm pack --dry-run` 与宿主测试后创建注释标签。
+- 未验证：真实 LLM 多轮 Team 会话、Web GUI 人工审批点击与 GUI；正式版与 RC 门禁仍未满足。
 
 ## [3.1.0-beta.7] - 2026-12-25
 
