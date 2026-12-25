@@ -11,6 +11,7 @@ import { applyScaffold, planScaffold } from './lib/scaffold.js'
 import { approvalPolicyFor, approvalService } from './lib/approval.js'
 import { effectiveScopes, sharedLedgerStore } from './lib/ledger.js'
 import { buildRecurrenceEvents, findRecurrenceProposals } from './lib/recurrence.js'
+import { failureSignatureForOutcome } from './lib/orchestrator.js'
 import { buildCredentialEvents, currentDefinitionFingerprints, workspaceFingerprint } from './lib/acceptance.js'
 import { resolveRootSessionId } from './lib/root-identity.js'
 
@@ -578,6 +579,17 @@ export function apply(ctx) {
               credentialLine = 'No credentials recorded: check definitions changed during verification.'
             } else {
               const events = buildCredentialEvents(outcome, { workspaceHash: afterWs.hash, capturedSeq, taskRefs: validTaskRefs })
+              // Track same-task consecutive identical failure signatures (exact diagnostic match only; changes/PASS reset).
+              const validIds = new Set(validTaskRefs.map(ref => ref.taskId))
+              for (const id of trackedIds) {
+                if (!validIds.has(id)) continue
+                const entry = ledgerRec.state.tasks[id]
+                if (!entry || entry.mode !== 'machine') continue
+                const criteriaChecks = [...new Set((entry.criteria ?? []).flatMap(c => c.checkIds ?? []))]
+                const signature = outcome.status === 'FAIL' ? failureSignatureForOutcome(outcome, criteriaChecks) : undefined
+                const okRun = outcome.status === 'PASS' || Boolean(outcome.baselineDelta?.comparable && outcome.baselineDelta.new?.length === 0 && outcome.baselineDelta.unknown?.length === 0)
+                events.push({ type: 'task_verify_outcome', taskId: id, ok: okRun, signature, epoch: entry.workEpoch, workspaceHash: afterWs.hash })
+              }
               if (events.length > 0 && ledgerRec.healthy) ledgerStore.commitBatch(rootSessionId, root, events)
               if (skippedTasks.length > 0) credentialLine = 'Skipped stale/changed task(s) (workEpoch changed during verification or task fields changed): ' + skippedTasks.join(', ') + '. '
               if (validTaskRefs.length > 0) credentialLine = (credentialLine ?? '') + (outcome.status === 'PASS' || (outcome.baselineDelta?.comparable && outcome.baselineDelta.new?.length === 0 && outcome.baselineDelta.unknown?.length === 0) ? 'Recorded real machine verification results for task(s) ' + validTaskRefs.map(r => r.taskId).join(', ') + ' (snapshot ' + afterWs.hash.slice(0, 12) + ').' : 'No passing results in this run; any prior passing credential for these checks at this snapshot was revoked.')

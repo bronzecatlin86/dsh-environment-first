@@ -18,6 +18,7 @@
     "test:host": "node tests/host-smoke.mjs",
     "check:imports": "node -e \"Promise.all(['./index.js','./team.js','./lib/orchestrate-tool.js','./lib/orchestrator.js','./lib/routing.js','./lib/auto-advance.js','./lib/recurrence.js','./lib/dispatch.js','./lib/roles.js','./lib/ledger.js','./lib/acceptance.js','./lib/acceptance-tool.js','./lib/root-identity.js'].map(p => import(p))).then(() => console.log('imports ok'))\"",
     "test:m2-host": "node tests/orchestration-host.mjs && node tests/routing-host.mjs",
+    "test:real-approval-host": "node tests/real-approval-host.mjs",
     "smoke:llm": "node tests/llm-smoke.mjs",
     "test:routing-host": "node tests/routing-host.mjs"
   },

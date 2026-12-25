@@ -65,7 +65,10 @@ test('read-only role assignment reports with send_message and leaves completion 
   assert.match(scout, /Do not call team_task_update\(action:"complete"\)/)
   assert.doesNotMatch(scout, /then team_task_update\(action:"complete"/)
   const builder = buildAssignmentMessage({ dk: 'EFT-DK:t1:1:1:abc', taskId: 't1', subject: 'impl', entry, root: '/ws', role: 'builder' })
-  assert.match(builder, /then team_task_update\(action:"complete"/)
+  assert.match(builder, /send_message\(\{ agent: "lead"/)
+  assert.match(builder, /do NOT call team_task_update\(action:"complete"\)/i)
+  assert.match(builder, /Lead runs verify_environment/)
+  assert.doesNotMatch(builder, /then team_task_update\(action:"complete"/)
 })
 test('buildUpstreamHandoffText includes completed upstream summaries within budget and marks context-only status', async () => {
   const { buildUpstreamHandoffText } = await import('../lib/orchestrator.js')

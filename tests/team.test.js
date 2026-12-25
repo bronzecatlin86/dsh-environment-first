@@ -338,3 +338,16 @@ test('new turns reset touched task state and unrelated sessions are ignored', as
   await context.emit('agent/turn-stopping', { agent: root, turn: 2, signal: new AbortController().signal })
   assert.equal(root.steered.length, 1)
 })
+test('TEAM_PROTOCOL and verify-first never suggest delegated child sessions can self-run verify_environment, and critic contract is two-section manual', () => {
+  assert.doesNotMatch(TEAM_PROTOCOL, /Non-orchestrated teammates verify named checks/)
+  assert.match(TEAM_PROTOCOL, /Only sessions with host approval capability \(never delegated child sessions\) may run verify_environment/)
+  assert.match(TEAM_PROTOCOL, /Hypotheses \(unproven; never blocking\)/)
+  const skill = readFileSync(new URL('../skills/verify-first/SKILL.md', import.meta.url), 'utf8')
+  assert.match(skill, /never claims unrun runtime reproduction/)
+  assert.match(skill, /Hypotheses never block completion/)
+  assert.match(skill, /references\/app-verification\.md/)
+  const appRef = readFileSync(new URL('../skills/verify-first/references/app-verification.md', import.meta.url), 'utf8')
+  for (const h of ['Launch', 'Doctor', 'Drive', 'Evidence', 'Cleanup', 'Helpers', 'doc drift', 'harness gap', 'product gap']) {
+    assert.match(appRef, new RegExp(h))
+  }
+})

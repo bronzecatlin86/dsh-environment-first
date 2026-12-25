@@ -194,11 +194,28 @@ export function apply(ctx) {
       credentialNotes.push('the EFT verification ledger is unhealthy/unreadable (fail-closed) — inspect or reset .dsh/team-ledger')
     } else if (rec !== undefined) {
       const root = workspaceRootSync(agent)
-      for (const id of touched) {
+      for (const id of new Set([...touched, ...Object.keys(rec.state.dispatches ?? {})])) {
         const board = tasks.find(t => t.id === id)
-        if (board?.status !== 'completed' || rec.state.tasks[id] === undefined) continue
-        if (!evaluateTaskAcceptance(rec.state, id, { root }).ok) {
-          credentialNotes.push('completed task ' + id + ' has stale/missing EFT acceptance credentials — reopen or re-verify it')
+        const entry = rec.state.tasks[id]
+        if (entry === undefined) continue
+        if (board?.status === 'completed') {
+          if (!evaluateTaskAcceptance(rec.state, id, { root }).ok) {
+            credentialNotes.push('completed task ' + id + ' has stale/missing EFT acceptance credentials — reopen or re-verify it')
+          }
+          continue
+        }
+        if (board?.status !== 'in_progress') continue
+        const ownerRunning = (() => { try { return board.ownerId ? ctx.agents.get(board.ownerId)?.status === 'running' : false } catch { return false } })()
+        if (ownerRunning) continue
+        const verdict = evaluateTaskAcceptance(rec.state, id, { root })
+        const d = rec.state.dispatches?.[id]
+        const hasActiveLease = Boolean(d && !['done', 'cancelled', 'superseded'].includes(d.status))
+        if (verdict.ok) {
+          credentialNotes.push('task ' + id + ' has valid credentials but is still in_progress — run team_task_update(action:"complete", task_id:"' + id + '") or account for it')
+        } else if (entry.mode === 'machine' && entry.lastSummaryEpoch === entry.workEpoch && entry.lastSummary && (touched.has(id) || hasActiveLease)) {
+          credentialNotes.push('task ' + id + ' reported results and awaits Lead verification — run verify_environment({ taskId: "' + id + '" }) in your turn, then team_task_update(action:"complete", task_id:"' + id + '") (or reopen/state why)')
+        } else if (touched.has(id)) {
+          credentialNotes.push('task ' + id + ' is in_progress and its owner is idle — assign, message, or account for the next step')
         }
       }
     }

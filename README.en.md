@@ -77,7 +77,7 @@ Captured by actually calling `verify_environment` in a temporary demo repo (verb
 | Tool | Question it answers | Output |
 |---|---|---|
 | Acceptance ledger (`team_acceptance`) | How do I stop teammates from marking tasks complete without running checks? | Acceptance records; tasks pass review only with real PASS credentials (or Lead-signed manual evidence) |
-| Orchestration (`team_orchestrate`) | Want ready tasks dispatched in parallel without manual chasing? | Background parallel dispatch and status management |
+| Orchestration (`team_orchestrate`) | Want ready tasks dispatched in parallel without manual chasing? | Background parallel dispatch and status management (builders report local checks; Lead runs `verify_environment` and completes tasks) |
 
 Roles: **you set criteria and approve commands; the Lead (lead agent) plans, baselines, and runs integration comparisons; workers (subagents) implement and submit evidence.** Members come in three roles: `builder` (writes code, default), `scout` (explores code), and `critic` (reviews changes); the latter two are strictly read-only and report only to the Lead. Dispatch, status, retry, and cancel all live on the Orchestration tool.
 
@@ -145,8 +145,9 @@ Start with read-only `environment_audit` and a scaffold preview before approving
 
 - **Repo files**: `.dsh/verify.json`, approved scripts/configs, all inside your project directory and normal to commit.
 - **Team ledger**: `.dsh/team-ledger/<session-hash>.jsonl` in the workspace (`0700` directory, `0600` file), storing criteria, attempt epochs, and verification credentials only. Crash-truncated tails are backed up and repaired; a corrupted ledger fails closed rather than letting `complete` through.
+- **Verification evidence logs**: redacted check output is saved to `.dsh/evidence/<hash>.log` (`0600`, max 128 KiB, last 100 files kept); each credential's `evidenceRef` is the exact sha256 of that file. Redaction covers common password/token/key shapes on a best-effort basis—custom-encoded secrets can still slip through, so inspect logs before sharing.
 - **Baselines**: kept in process memory only—rebuild after restarting dsh or switching sessions.
-- **Secrets**: the plugin neither reads, stores, nor transmits credentials. Apart from your configured model provider in dsh, it contacts no servers and sends no telemetry.
+- **Secrets & network**: the plugin does not read your key stores or transmit secrets. However, if a check command prints secrets, its output is written to the local evidence log above in best-effort redacted form (unredacted raw output is never persisted). Apart from your configured model provider in dsh, it contacts no servers and sends no telemetry.
 
 **Verifiable promises and limits**
 

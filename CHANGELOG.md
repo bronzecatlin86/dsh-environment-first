@@ -4,6 +4,32 @@
 
 ## [Unreleased]
 
+### Added
+
+- **可回读证据日志与内容寻址凭证**（`lib/evidence.js`）：每次真实执行的检查将脱敏后输出落盘至 `.dsh/evidence/<hash>.log`（`0600` 文件 / `0700` 目录，上限 128 KiB，超出保留首尾并在文件头标记截断，最多保留最近 100 份）。`evidenceRef` 定义为该落盘文件精确字节的 sha256，可用 `sha256sum` 直接复核。脱敏统一施加于返回给模型的摘要、`extractDiagnostics`（防密钥随 recurrence 写进账本）与落盘文件；`workspaceFingerprint` 精确忽略 `.dsh/evidence` 子目录，写日志不触发验证前后快照漂移。
+- **同因连续失败触发 Attack the Premise**（`lib/orchestrator.js` + `task_verify_outcome` 账本事件）：同一机器任务连续 2 次验证 FAIL 且失败签名（排序后的 `checkId:diagnosticId` 哈希，精确匹配、允许同 epoch 内连续失败）相同时，账本置 `premiseChallenge`；后续 `advance`/`retry` 派单简报自动注入 Attack the Premise 指令（先写探针验证共同假设再改代码）。签名变化或 PASS 自动清零。不将自然语言自述设为验收硬门禁。
+- **Critic 报告实证分级**（`cordis.patch.yml` critic persona、`orchestrator.js` 简报、`team_acceptance(plan)`）：critic 固定输出 `## Observed`（带 `file:line`、触发路径、复现建议，明确未做运行时复现）与 `## Hypotheses`（不阻塞验收）；`role:"critic"` 拒绝 `mode:"machine"` 登记并指引使用 `mode:"manual"` 由 Lead 实跑确认后 `team_acceptance(verify)` 签署收口。只读工具白名单保持不变。
+- **项目级真机验证参考**（`skills/verify-first/references/app-verification.md`）：按需参考（不自动建文件、不改 scaffold），提供 Launch / Doctor / Drive / Evidence / Cleanup / Helpers 六段模板、每功能 feature 文件结构、首跑自证门槛（含清理后证据存活）、`doc drift` / `harness gap` / `product gap` 三分流维护纪律（product gap 绝不改产品代码凑绿）以及通过 `environment_scaffold` 将驱动脚本作为 `kind:"custom"` 检查接入 `verify_environment`（fresh approval）的路径。
+
+### Fixed
+
+- 修正 `TEAM_PROTOCOL` 与 `verify-first` 技能中「非编排协作者可自调 `verify_environment`」的不准确表述：所有委派子会话（含普通 `subagent`）均受宿主 `approvalPolicy: "never"` 约束，统一改为具备宿主审批能力的会话验证、其余协作者汇报证据。
+- 修复经 `team_orchestrate` 派生的 builder 在真实 DSH 宿主下无法完成机器验收的断链：DSH 委派创建子会话时固定写入 `approval/policy: "never"`（`captureDelegatedPolicyOverrides`），而既有 Host probe 全部 monkey-patch 了 `ctx.approval.request`（及 `overrideOf`）掩盖了该行为。改为「builder 本地沙箱自测 + `send_message` 汇报并保持 `in_progress`，Lead 在自身开放 turn 内逐任务调用 `verify_environment({ taskId, checkIds })`（点名任务相关检查使快照哈希与单任务 `writeScopes` 对齐）并由 Lead `complete` 收口」。保留每条检查一次独立审批，不引入自管授权票据、不放宽宿主审批策略。
+- 修复账本 `explicit` 凭证的 `workspaceHash` 过期时遮蔽共享凭证池（`checkPool`）中同检查、正确快照与定义的更新 PASS：改为合并候选并按定义过滤、取最新 `seq`。
+- 官方板任务 `completed` 同步到 `board_seen` 时自动将未收尾的活跃 `dispatch` 标记为 `done`，避免 Lead 代收口后残留租约占用 `activeScopes` 阻塞后续重叠任务推进。
+- Team Stop 守卫识别「builder 已汇报待 Lead 验证」与「凭证已 VALID 但任务仍 `in_progress`」，提醒 Lead 执行 `verify_environment` / `complete`，而不是去唤醒已交付的 builder。
+
+### Changed
+
+- `team_orchestrate` 的 `set_auto` 在机器任务汇报后等待 Lead 验证（或已有有效凭证待 complete）时，以新停机原因 `lead-verification-required` 只通知 Lead 一次并停止后台派单，由 Lead 验收后自行决定是否重新开启。
+- 精简 `TEAM_PROTOCOL` 中与工具 schema 重复的参数说明并更新分工描述；`verify-first` 技能同步 Lead 代验闭环。
+
+### Verification
+
+- `npm run check`：146 项测试全部通过；`npm run test:host`、`npm run test:m2-host`、`npm run test:real-approval-host` 全部通过。
+- 新增 `npm run test:real-approval-host`（`tests/real-approval-host.mjs`）：不替换 `ctx.approval.request`/`overrideOf`，仅经正式 `ctx.on('approval/request', ...)` answerer 授权 Lead 请求，用 mock LLM 驱动真实 agent loop（保证 turnOpen）验证子代理 `never` 拦截零审批弹窗、Lead 两个不同 `writeScopes` 任务各自产生 `asked/decided('allowed-once')`、写 marker 证明真实执行、凭证签发、`complete` 放行与 dispatch 收尾 `done`。已通过。
+- 未验证：真实 LLM 多轮长链路与 Web GUI 审批点击交互。
+
 ## [3.1.0-beta.6] - 2026-12-25
 
 ### Fixed

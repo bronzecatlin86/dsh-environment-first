@@ -105,6 +105,12 @@
 | `status` | 查看账本健康度、维护者与各纳管任务凭证状态 | 无 |
 | `set_maintainer` | 指定环境维护者（仅 Lead，默认是 Lead） | 成员 ID |
 
+补充机制（当前 Unreleased）：
+
+- **证据日志落盘**：每次真实执行的检查把脱敏后输出写入 `.dsh/evidence/<hash>.log`（文件 `0600`、目录 `0700`；最大 128 KiB，超出保留首尾并在文件头标注截断与宿主截断状态；最多保留最近 100 份）。`evidenceRef` 恒等于**该落盘文件精确字节的 sha256**（可用 `sha256sum` 直接复核），不再代表未脱敏原始字节流。脱敏覆盖复合凭证键赋值、Bearer 头、已知密钥前缀与 URL 密码（裸 `token` 变量名不抹），并同步作用于返回摘要和诊断提取（防止密钥随 recurrence 落进账本）；脱敏为尽力而为，文件头已注明。`workspaceFingerprint` 精确忽略 `.dsh/evidence` 目录，写日志不影响写域快照哈希。
+- **连续同签名失败前提挑战**：机器任务连续 2 次 `verify_environment` 失败（允许同一 `workEpoch` 内）且失败签名（排序后的 `checkId:diagnosticId`）完全相同时，账本记录 `failureStreak.premiseChallenge: true`；后续 `advance`/`retry` 派单简报自动注入 Attack the Premise 指令（先写探针直接检验共同假设）。签名变化或 PASS 清零。此项为流程纪律提示，不作文字硬门禁。
+- **Critic 任务约束**：`role:"critic"` 仅允许 `mode:"manual"` 登记（传 `machine` 会被拒绝并提示改法）。critic 报告固定为 `## Observed`（`file:line` + 触发路径 + 复现命令建议，不冒称已运行复现）与 `## Hypotheses`（永不阻塞验收）；Lead 实跑确认后再 `team_acceptance(verify)` 签署收口。
+
 机器凭证签发条件与失效规则：
 
 - 只能由 `verify_environment` 真实运行得到 `PASS`，或 `compare` 可比且无 `new`、无 `unknown` 后写入。
@@ -124,7 +130,7 @@
 | `status` | 报告任务、凭证与租约派单状态 |
 | `retry` | 撤销旧租约、中断旧成员、推进 `workEpoch`，用全新会话重新派单；若无法确认旧成员已停止则标记 `reconciliation_required`，防止并发接管同一写域 |
 | `cancel` | 撤销租约并中断当前成员回合 |
-| `set_auto` | 可选后台自动推进（默认关闭）：`enabled:true` 按去抖后的 `advance` 推进 ready 且已纳管的任务；遇 manual 任务、达到 maxAttempts、墙钟预算耗尽或 delivery_unknown/reconciliation_required 时立即关闭并只通知 Lead 一次。**开关状态只保存在当前 Host 进程，重启后自动关闭，需要重新调用 `set_auto`。** |
+| `set_auto` | 可选后台自动派单（默认关闭，只派单不代验）：`enabled:true` 按去抖后的 `advance` 推进 ready 且已纳管的任务；遇 manual 任务、**机器任务汇报后等待 Lead 验证（`lead-verification-required`）**、达到 maxAttempts、墙钟预算耗尽或 delivery_unknown/reconciliation_required 时立即关闭并只通知 Lead 一次。Lead 完成验收后可自行决定是否重新开启。**开关状态只保存在当前 Host 进程，重启后自动关闭。** |
 
 三种角色：
 
@@ -136,7 +142,9 @@
 
 只读隔离由原生 `tool-registry-native` 白名单和运行时 `tools.guard`（按会话角色持久化映射，Host 冷恢复后仍有效）双层执行；只读成员不直接 `complete` 官方任务，由 Lead 验收后完成。
 
-上下文接力与租约：每次派单带唯一 `dispatchKey` 和 `attempt`。成员调用 `verify_environment` 必须带匹配的 `taskId` 与 `dispatchKey`；租约被 `retry`/`cancel` 撤销后即使命令跑完也不入账、不污染共享凭证池。成员通过 `send_message` 向 Lead 汇报时即解析消息记录 `lastSummary`（任务完成时再从会话文本兜底捕获），下游派单自动携带上游已完成任务的摘要（单条 ≤ 4000 字符，总计 ≤ 16000 字符，标明 `workEpoch` 并声明「仅为交接摘要非凭证」）及最近失败上下文。写域与外部改派判断统一以官方任务板实时 `writeScopes` 和成员归属为准，编排器自身的派单分配不会误触发 `workEpoch` 递增。
+上下文接力与租约：每次派单带唯一 `dispatchKey` 和 `attempt`。成员通过 `send_message` 向 Lead 汇报时即解析消息记录 `lastSummary`（任务完成时再从会话文本兜底捕获），下游派单自动携带上游已完成任务的摘要（单条 ≤ 4000 字符，总计 ≤ 16000 字符，标明 `workEpoch` 并声明「仅为交接摘要非凭证」）及最近失败上下文。写域与外部改派判断统一以官方任务板实时 `writeScopes` 和成员归属为准，编排器自身的派单分配不会误触发 `workEpoch` 递增。
+
+**编排任务的验证与收口（Lead 代验）**：DSH 宿主在委派创建子代理时会将子会话审批策略钉为 `approvalPolicy: "never"`（安全设计），因此经 `team_orchestrate` 派生的 builder 调用 `verify_environment` 必在发审批前被 BLOCKED。闭环改为：**builder 在写域内改码并可用 `bash` 在自身沙箱内跑本地开发检查 → `send_message` 向 Lead 汇报并保持官方任务 `in_progress`（不自签、不 `complete`）→ Lead 在自己的开放 turn 内对每个任务单独调用 `verify_environment({ taskId, checkIds })`（点名该任务相关检查，单任务快照与该任务 `writeScopes` 哈希一致；每条检查仍需一次新审批）→ 凭证 VALID 后由 Lead 调用 `team_task_update(action:"complete", task_id)`**（官方板允许 Lead 完成成员的 `in_progress` 任务）。账本观察到官方任务 `completed` 时自动将活跃 dispatch 收尾为 `done` 并释放租约占用。注意：验证命令若依赖 `writeScopes` 之外的代码文件，该文件不在写域哈希内（清单/依赖定义由 `definitionFingerprint` 覆盖），任务需配全相关 `checkIds`。非编排的普通协作者（非 `team_orchestrate` 派单成员）调用 `verify_environment` 仍需匹配租约规则，且同样受其自身会话审批策略约束。
 
 跨进程恢复：重启后账本、凭证池、角色映射与租约记录从 `.dsh/team-ledger` 恢复；不可用的旧成员句柄会作废租约并开启新 `workEpoch` 派新会话，不盲目向旧句柄投递。
 
