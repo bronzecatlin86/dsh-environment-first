@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-environment-first",
-  "version": "3.1.0-beta.8",
+  "version": "3.1.0-beta.9",
   "private": true,
   "description": "Environment First coding presets plus a Team variant on the official DSH shared task board with persistent acceptance credentials, machine/manual verification gates, and environment maintainer guards. Zero third-party dependencies.",
   "type": "module",

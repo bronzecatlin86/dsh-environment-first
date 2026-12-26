@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [3.1.0-beta.9] - 2026-12-26
+
 ### Added — 成员常驻池与受控自主协作（M1–M3）
 
 以下四个开关全部默认关闭，只由 Lead 通过 `team_orchestrate(action:"set_pool_config", …)` 显式开启并持久化到根账本；关闭任一开关只停止该类**新**行为，不粗暴撤销在途租约或丢弃未决事务（未对账预占继续由对账器推进收口）。官方 Team 板始终是唯一任务状态源，成员池只是可从账本重建的索引。
@@ -33,6 +35,14 @@
 - 修复 `team_orchestrate` 在未配置 `modelPool` / 显式模型时直接继承 Lead 当前模型、绕过 DSH「子智能体默认模型」设置的问题：现在优先使用宿主的 `subagentModelSelection.defaultRoute()`（即设置中的默认子代理模型），未配置时才回退到 Lead 模型；`modelPool` 仍保持最高优先级。
 - 子目录检查链路同步修正：`checkPrerequisites` 从检查自身 `cwd` 向上查找 `node_modules`（兼容 monorepo 依赖提升到根目录）并支持 `file` 前置条件在子目录解析；`checkFingerprint` 纳入子目录配置/脚本引用文件的哈希，子项目 `package.json` 变化会使旧基线正确失效；生成的 CI 工作流对非根目录检查写入 `working-directory`。
 - 不再把仅供子代理使用的 `scout`/`critic` 角色注册为顶层 Agent 预设，避免它们出现在用户新会话预设选择器中；scout/critic 子代理改用 `environment-first-team` 组合，并由 `team.js` 在 `agent/created` 中依据根账本持久化的 `member_role` 施加 agent 作用域 `tools.restrict`（仅 7 个只读工具）与对应角色 persona（首次请求及冷恢复均生效），运行时 `tools.guard` 继续作为第二层防线。
+
+### Verification
+
+- `npm run check`：302 项测试全部通过（语法检查、导入检查与 `node --test`）。
+- `npm pack --dry-run` 文件清单核对通过（45 个文件，含运行模块与文档）。
+- `npm run test:host`（真实 DSH 隔离 Host 冒烟）、`npm run test:routing-host` 与 `npm run test:real-approval-host` 通过。
+- 已知失败（HEAD `1caa442` 上已存在，本版仅升版本号未改行为）：`npm run test:m2-host` 的 `orchestration-host` role-p1 断言 `toolsClean` 失败——探针按「工具列表不含 `bash`」统计只读成员，Lead 收权后 Lead 工具列表也不含 `bash` 且含 `verify_environment`/`team_orchestrate`，被误计入只读列表；实际 4 份 scout 工具列表均为只读白名单，`hackedFileExists:false`、`leadReceivedReport:true`。
+- 未验证：真实 LLM 多轮 Team 会话、Web GUI 人工审批点击与 GUI；正式版与 RC 门禁仍未满足。
 
 ## [3.1.0-beta.8] - 2026-12-25
 
