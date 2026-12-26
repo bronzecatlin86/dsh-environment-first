@@ -40,8 +40,7 @@
 
 - `npm run check`：302 项测试全部通过（语法检查、导入检查与 `node --test`）。
 - `npm pack --dry-run` 文件清单核对通过（45 个文件，含运行模块与文档）。
-- `npm run test:host`（真实 DSH 隔离 Host 冒烟）、`npm run test:routing-host` 与 `npm run test:real-approval-host` 通过。
-- 已知失败（HEAD `1caa442` 上已存在，本版仅升版本号未改行为）：`npm run test:m2-host` 的 `orchestration-host` role-p1 断言 `toolsClean` 失败——探针按「工具列表不含 `bash`」统计只读成员，Lead 收权后 Lead 工具列表也不含 `bash` 且含 `verify_environment`/`team_orchestrate`，被误计入只读列表；实际 4 份 scout 工具列表均为只读白名单，`hackedFileExists:false`、`leadReceivedReport:true`。
+- `npm run test:host`（真实 DSH 隔离 Host 冒烟）、`npm run test:m2-host`（orchestration + routing）与 `npm run test:real-approval-host` 通过。`role-probe` 改为按请求的会话身份归类只读成员，并以探针自带的只读白名单校验每份 scout 工具列表（不跟随 `lib/roles.js` 放宽），同时补充断言 Lead 工具列表已收权（无 `bash`/`write`/`read`，保留 `team_orchestrate`/`verify_environment`）。
 - 未验证：真实 LLM 多轮 Team 会话、Web GUI 人工审批点击与 GUI；正式版与 RC 门禁仍未满足。
 
 ## [3.1.0-beta.8] - 2026-12-25

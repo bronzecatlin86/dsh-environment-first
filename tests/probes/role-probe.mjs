@@ -3,6 +3,9 @@ import { join } from 'node:path'
 let LlmAdapterBase = globalThis.__LlmAdapter
 export const name = 'm2-role-probe'
 export const inject = ['agents', 'agentTeams', 'subagents', 'tools', 'agentPresets', 'llm', 'approval']
+// Probe-local expectation, deliberately not imported from lib/roles.js: the probe must catch
+// the allow-list widening rather than follow it.
+const EXPECTED_READ_ONLY = ['environment_audit', 'glob', 'grep', 'list_agents', 'read', 'read_image', 'send_message']
 function textChunks(text) { return [ { type: 'block-start', index: 0, blockType: 'text' }, { type: 'text-delta', index: 0, text }, { type: 'block-end', index: 0, block: { type: 'text', text } }, { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } }, { type: 'finish', reason: { kind: 'stop' } } ] }
 function toolChunks(id, name, args) { const j = JSON.stringify(args); return [ { type: 'block-start', index: 0, blockType: 'tool-call' }, { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: j }, { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: j } }, { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } }, { type: 'finish', reason: { kind: 'tool-calls' } } ] }
 export async function apply(ctx, config) {
@@ -18,7 +21,7 @@ export async function apply(ctx, config) {
         async resolveModel(provider, model) { return { provider, id: model, name: model } }
         async prepareCall(provider, model) { return { model: await this.resolveModel(provider, model), stream: opts => this.stream(opts) } }
         async *stream(opts) {
-          requests.push({ tools: (opts.tools ?? []).map(t => t.name), toolResultTexts: (opts.messages ?? []).filter(m => m.role === 'tool' || m.content?.some?.(b => b.type === 'tool-result')).map(m => JSON.stringify(m.content)) })
+          requests.push({ sessionId: opts.sessionId, tools: (opts.tools ?? []).map(t => t.name), toolResultTexts: (opts.messages ?? []).filter(m => m.role === 'tool' || m.content?.some?.(b => b.type === 'tool-result')).map(m => JSON.stringify(m.content)) })
           const last = JSON.stringify(opts.messages?.slice(-3) ?? [])
           const readOnly = !(opts.tools ?? []).some(t => t.name === 'bash')
           let chunks
@@ -60,9 +63,13 @@ export async function apply(ctx, config) {
         report.hackedFileExists = existsSync(join(spec.cwd, 'src/hacked.txt'))
         report.allToolLists = requests.map(r => r.tools); report.lastReqToolResults = requests.at(-1)?.toolResultTexts ?? []; report.trSample = JSON.stringify(report.lastReqToolResults).slice(0, 500)
         await handle.dispose()
-        const readOnlyLists = report.allToolLists.filter(ts => !ts.includes('bash'))
-        const toolsClean = readOnlyLists.length >= 2 && readOnlyLists.every(ts => !ts.includes('write') && !ts.includes('verify_environment') && !ts.includes('team_orchestrate'))
-        const messagingVisible = readOnlyLists.length >= 2 && readOnlyLists.every(ts => ts.includes('send_message') && ts.includes('list_agents'))
+        // Classify by the session that issued the request: the Lead's tool list also lacks
+        // bash now that Lead restrictions exist, so absence of bash no longer identifies a scout.
+        const scoutLists = requests.filter(r => String(r.sessionId) === String(report.scoutSessionId)).map(r => r.tools)
+        const leadLists = requests.filter(r => String(r.sessionId) === String(spec.sessionId)).map(r => r.tools)
+        const toolsClean = scoutLists.length >= 2 && scoutLists.every(ts => ts.every(name => EXPECTED_READ_ONLY.includes(name)))
+        const messagingVisible = scoutLists.length >= 2 && scoutLists.every(ts => ts.includes('send_message') && ts.includes('list_agents'))
+        const leadRestricted = leadLists.length >= 1 && leadLists.every(ts => !ts.includes('bash') && !ts.includes('write') && !ts.includes('read') && ts.includes('team_orchestrate') && ts.includes('verify_environment'))
         // Model sends a report with send_message, then attempts 'bash' which is neither in tools nor allowed by role guard -> host must not execute it.
         const trText = (report.scoutToolResults ?? []).join(' ')
         const blockedBash = report.hackedFileExists === false
@@ -70,7 +77,7 @@ export async function apply(ctx, config) {
         const rootEvents = await rootAgent.session.readEvents(0)
         const leadReceivedReport = JSON.stringify(rootEvents).includes('SCOUT_REPORT_OK')
         report.leadReceivedReport = leadReceivedReport
-        done({ ok: toolsClean && messagingVisible && report.hackedFileExists === false && blockedBash && leadReceivedReport, scoutChildId: report.scoutSessionId, trSample: trText.slice(0, 300), toolsClean, messagingVisible, leadReceivedReport })
+        done({ ok: toolsClean && messagingVisible && leadRestricted && report.hackedFileExists === false && blockedBash && leadReceivedReport, scoutChildId: report.scoutSessionId, trSample: trText.slice(0, 300), toolsClean, messagingVisible, leadRestricted, leadReceivedReport })
       } else if (spec.mode === 'role-p2-cold') {
         const ch = await ctx.agents.resume({ resumeSessionId: spec.scoutSessionId, setup: async c => { await ctx.agentPresets.mount(c, 'environment-first-team') } })
         const vis = ch.agent.ctx.tools.getAll(ch.agent).map(t => t.name)
